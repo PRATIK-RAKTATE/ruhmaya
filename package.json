@@ -1,0 +1,23 @@
+{
+  "name": "@ndbrain/brainer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "workspaces": ["client", "server", "server/src/r2store"],
+  "exports": {
+    ".": { "types": "./server/dist/brainer/index.d.ts", "node": "./server/dist/brainer/index.js" },
+    "./management": { "types": "./server/dist/brainer/embed.d.ts", "node": "./server/dist/brainer/embed.js" }
+  },
+  "scripts": {
+    "build": "npm run build -w server && npm run build -w client",
+    "check": "npm run check -w server && npm run check -w client",
+    "test": "npm test -w server",
+    "test:integration": "npm run test:integration -w server",
+    "start": "npm start -w server",
+    "dev": "npm run dev -w server",
+    "dev:client": "npm run dev -w client",
+    "copy": "node scripts/copy.mjs",
+    "copy:drop-in": "npm run build && node scripts/copy.mjs --drop-in"
+  }
+}
