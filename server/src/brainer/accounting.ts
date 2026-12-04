@@ -1,5 +1,5 @@
 import { BrainerError } from './contracts.js';
-import type { Usage } from './contracts.js';
+import type { AttemptCost, Usage } from './contracts.js';
 import { dayMs } from './repository.js';
 import type { Aggregate, Attempt, DataSession, Repository, RequestError, RequestRecord, RequestStatus } from './repository.js';
 import { scopedKey } from './security.js';
@@ -9,6 +9,11 @@ export const units = (usd: number) => Math.round(usd * unitsPerDollar);
 export const usd = (amount: number) => amount / unitsPerDollar;
 const utcDay = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 10);
 const unbilledRejections = new Set([400, 401, 402, 403, 404, 413, 422, 429]);
+export function attemptCost(usage: Usage): AttemptCost {
+  if (usage.reportedUsd !== undefined) return { currency: 'USD', source: 'provider-reported', amount: usage.reportedUsd };
+  if (usage.estimatedUsd !== undefined) return { currency: 'USD', source: 'estimated', amount: usage.estimatedUsd };
+  return { currency: 'USD', source: 'pending' };
+}
 const charge = (attempt: Attempt) => {
   const amount = attempt.usage.reportedUsd ?? attempt.usage.estimatedUsd;
   if (amount !== undefined) return units(amount);
@@ -23,6 +28,7 @@ export function combineUsage(attempts: Attempt[]): Usage {
   };
   return {
     inputTokens: total('inputTokens'), outputTokens: total('outputTokens'), totalTokens: total('totalTokens'),
+    cachedTokens: total('cachedTokens'), audioSeconds: total('audioSeconds'),
     reportedUsd: total('reportedUsd'),
     estimatedUsd: attempts.some(attempt => attempt.usage.reportedUsd === undefined && attempt.usage.estimatedUsd !== undefined)
       ? total('estimatedUsd') : undefined
@@ -77,7 +83,7 @@ export async function countRate(store: DataSession, requestsPerMinute: number, n
   return true;
 }
 
-export async function reserveAttempt(repository: Repository, requestKey: string, monthlyBudgetUsd: number | null, model: string, reservationUsd: number) {
+export async function reserveAttempt(repository: Repository, requestKey: string, monthlyBudgetUsd: number | null, model: string, reservationUsd: number, retry: number) {
   const now = Date.now();
   return repository.transaction(async store => {
     const request = await store.get('requests', requestKey);
@@ -91,7 +97,8 @@ export async function reserveAttempt(repository: Repository, requestKey: string,
     ledger.reserved += reserveUnits;
     request.admission = { monthId: month, reserved: (request.admission?.reserved ?? 0) + reserveUnits };
     const number = request.attempts.length + 1;
-    const attempt: Attempt = { number, id: request._id + ':' + number, requestedModel: model, startedAt: now, status: 'running', usage: {}, reserveUnits };
+    const attempt: Attempt = { number, id: request._id + ':' + number, requestedModel: model, retry, startedAt: now,
+      status: 'running', usage: {}, cost: attemptCost({}), reserveUnits };
     request.attempts.push(attempt);
     await store.put('ledgers', ledger);
     await store.put('requests', request);
@@ -104,7 +111,7 @@ export async function endAttempt(repository: Repository, requestKey: string, att
     const request = await store.get('requests', requestKey);
     if (!request || request.status !== 'running') throw new BrainerError('TIMEOUT');
     if (request.attempts[attempt.number - 1]?.status !== 'running') throw new BrainerError('CONFLICT');
-    request.attempts[attempt.number - 1] = attempt;
+    request.attempts[attempt.number - 1] = { ...attempt, cost: attemptCost(attempt.usage) };
     await store.put('requests', request);
   });
 }
@@ -160,6 +167,7 @@ export async function reconcileAttempt(repository: Repository, id: string, index
     const before = charge(attempt);
     const now = Date.now();
     if (patch) Object.assign(attempt, patch, { reconciledAt: now });
+    attempt.cost = attemptCost(attempt.usage);
     const complete = attempt.usage.reportedUsd !== undefined && attempt.provider && attempt.actualModel;
     const age = now - attempt.startedAt;
     attempt.nextReconcileAt = complete || age > 7 * dayMs ? undefined : now + (age > dayMs ? dayMs : age > 3_600_000 ? 3_600_000 : 300_000);

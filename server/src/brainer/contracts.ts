@@ -62,8 +62,15 @@ export const inputs = {
 };
 export type Input<C extends Capability> = z.input<(typeof inputs)[C]>;
 
-export const usageSchema = z.object({ inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), totalTokens: z.number().int().nonnegative().optional(), reportedUsd: z.number().nonnegative().optional(), estimatedUsd: z.number().nonnegative().optional() });
+export const usageSchema = z.object({
+  inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(), cachedTokens: z.number().int().nonnegative().optional(),
+  audioSeconds: z.number().nonnegative().optional(), reportedUsd: z.number().nonnegative().optional(), estimatedUsd: z.number().nonnegative().optional()
+});
 export type Usage = z.infer<typeof usageSchema>;
+export type AttemptCost = { currency: 'USD' } & (
+  { source: 'pending' } | { source: 'provider-reported' | 'estimated'; amount: number }
+);
 export type ChatOutput = { text: string | null; finishReason?: string; toolCalls?: unknown[] };
 export type Outputs = {
   text: ChatOutput; vision: ChatOutput; decisions: ChatOutput & { decision: z.infer<typeof json> };
@@ -75,7 +82,7 @@ export type Outputs = {
   video: { jobId: string; urls: string[]; requiresAuthorization?: boolean };
 };
 export interface Result<C extends Capability> {
-  output: Outputs[C]; model?: string; provider?: string; generationId?: string; usage: Usage;
+  output: Outputs[C]; model?: string; provider?: string; generationId?: string; providerRequestId?: string; usage: Usage;
 }
 export type ImageOutput = { url?: string; b64?: string; mediaType?: string };
 export type StreamChunk = { text?: string; toolCalls?: unknown[]; finishReason?: string; usage?: Usage };
@@ -160,7 +167,14 @@ export function errorOf(error: unknown, signal?: AbortSignal): BrainerError {
   if (error instanceof BrainerError) return error;
   return new BrainerError(error instanceof z.ZodError ? 'VALIDATION' : 'INTERNAL');
 }
-export const requestContext = z.object({ requestId: identifier }).strict();
+export const operationContext = z.object({
+  feature: identifier, operationId: identifier, promptVersion: identifier, outputFormat: identifier,
+  clientId: identifier.optional(), sessionId: identifier.optional(),
+  source: z.object({ kind: identifier, id: identifier, version: identifier.optional() }).strict().optional(),
+  capture: z.enum(['metadata', 'private-r2'])
+}).strict();
+export type OperationContext = z.infer<typeof operationContext>;
+export const requestContext = z.object({ requestId: identifier, operation: operationContext.optional() }).strict();
 export interface Model {
   id: string;
   name: string;

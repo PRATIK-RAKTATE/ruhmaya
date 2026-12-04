@@ -1,0 +1,609 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import type { Server } from 'node:http';
+import { createRuhmayaApp } from '../src/ruhmaya/app.js';
+import type { RuhmayaOptions } from '../src/ruhmaya/app.js';
+import type { Principal } from '../src/ruhmaya/access.js';
+import type { HistorySources } from '../src/ruhmaya/history.js';
+import { hashStaffPassword } from '../src/ruhmaya/staff.js';
+
+const password = 'a test password used only in this fixture';
+const identities = hashStaffPassword(password).then(passwordHash => JSON.stringify([
+  { id: 'owner', role: 'owner', username: 'owner', passwordHash },
+  { id: 'assigned', role: 'instructor', username: 'assigned', passwordHash },
+  { id: 'outsider', role: 'instructor', username: 'outsider', passwordHash }
+]));
+const fixtureForm = {
+  serviceId: 'clarity', version: 'fixture-v1', consent: 'Fixture consent.',
+  questions: [
+    { id: 'goal', label: 'What would you like to discuss?', type: 'text', maxLength: 300, required: true },
+    { id: 'contacted', label: 'Previously contacted', type: 'boolean', required: false }
+  ]
+};
+const validIntake = { serviceId: 'clarity', formVersion: 'fixture-v1', consent: true, answers: { goal: 'Fixture appointment goal.', contacted: false } };
+const validEnquiry = { name: 'Example Name', email: 'visitor@example.test', areaOfInterest: 'General enquiry', message: 'A fixture enquiry.' };
+const submissionPolicy = JSON.stringify({
+  enquiryInbox: 'staff@example.test', intakeInbox: 'staff@example.test', intakeForms: [fixtureForm],
+  intakeRetention: { days: 10, ownerDeletion: true }, enquiryRetention: { days: 10, ownerDeletion: true }
+});
+
+async function fixture(t: TestContext, options: RuhmayaOptions = {}) {
+  const application = await createRuhmayaApp({
+    ...options,
+    env: { BRAINER_MODE: 'memory', RUHMAYA_STAFF_ACCOUNTS: await identities, ...options.env }
+  });
+  const server: Server = application.app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const origin = 'http://127.0.0.1:' + address.port;
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= new Promise<void>(resolve => server.close(() => resolve())).then(() => application.close());
+  t.after(close);
+
+  function call(path: string, method = 'GET', body?: unknown, cookie?: string, headers?: HeadersInit) {
+    const combined = new Headers(headers);
+    if (cookie) combined.set('cookie', cookie);
+    if (body !== undefined) combined.set('content-type', 'application/json');
+    return fetch(origin + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: combined, redirect: 'manual' });
+  }
+
+  async function signIn(username: string) {
+    const response = await call('/api/staff/session', 'POST', { username, password });
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get('set-cookie');
+    assert(cookie?.includes('HttpOnly') && cookie.includes('SameSite=Lax'));
+    return cookie.split(';', 1)[0];
+  }
+
+  return { ...application, origin, call, signIn, close };
+}
+
+test('public catalogue and health stay open while staff sessions protect both Brainer mounts', async t => {
+  const { call, signIn } = await fixture(t);
+  assert.equal((await call('/healthz')).status, 200);
+  assert.equal((await call('/api/public/services')).status, 200);
+  assert.equal((await call('/api/configuration')).status, 401);
+  assert.equal((await call('/brainer/api/health')).status, 401);
+  assert.equal((await call('/api/owner/services')).status, 401);
+  const browser = await call('/brainer/', 'GET', undefined, undefined, { Accept: 'text/html' });
+  assert.equal(browser.status, 401);
+  assert.equal(browser.headers.get('location'), null);
+  assert.equal((await browser.json()).error.code, 'UNAUTHENTICATED');
+  assert.equal((await call('/api/staff/session', 'POST', { username: 'owner', password: 'incorrect' })).status, 401);
+  const { cookie, instructor } = { cookie: await signIn('owner'), instructor: await signIn('outsider') };
+  assert.equal((await call('/auth/staff/sign-in', 'GET', undefined, cookie)).status, 404);
+  assert.deepEqual(await (await call('/api/staff/session', 'GET', undefined, cookie)).json(), { kind: 'staff', id: 'owner', role: 'owner' });
+  assert.equal((await call('/api/configuration', 'GET', undefined, cookie)).status, 200);
+  assert.equal((await call('/brainer/api/configuration', 'GET', undefined, cookie)).status, 200);
+  assert.equal((await call('/api/configuration', 'GET', undefined, instructor)).status, 403);
+  const settings = await (await call('/brainer/api/configuration', 'GET', undefined, cookie)).json();
+  const update = { expectedVersion: settings._id, configuration: { ...settings.value, monthlyBudgetUsd: 5 } };
+  assert.equal((await call('/brainer/api/configuration', 'PUT', update, cookie, { Origin: 'https://wrong.example' })).status, 403);
+  assert.equal((await call('/brainer/api/configuration', 'PUT', update, cookie)).status, 200);
+  const versions = await (await call('/brainer/api/configuration/history', 'GET', undefined, cookie)).json();
+  assert.equal(versions[0].actor, 'owner');
+  assert.equal((await call('/api/staff/session', 'DELETE', undefined, cookie)).status, 204);
+  assert.equal((await call('/api/configuration', 'GET', undefined, cookie)).status, 401);
+});
+
+test('RUHMAYA shell deep links use separate assets and client identity requires the approved adapter', async t => {
+  const applicationDirectory = await mkdtemp(join(tmpdir(), 'ruhmaya-web-'));
+  t.after(() => rm(applicationDirectory, { recursive: true, force: true }));
+  await mkdir(join(applicationDirectory, 'assets'));
+  await writeFile(join(applicationDirectory, 'ruhmaya.html'), '<title>RUHMAYA fixture</title>');
+  await writeFile(join(applicationDirectory, 'assets', 'app.js'), 'export {};');
+  const clientId = randomUUID();
+  const { call, signIn } = await fixture(t, {
+    applicationDirectory,
+    clients: {
+      actions: ['history:read'],
+      browser: { signInPath: '/identity/client', signInBeforeIntake: true },
+      async authenticate(req) {
+        if (req.get('cookie') === 'test-client-session=verified') return { kind: 'client', id: clientId };
+      }
+    }
+  });
+  for (const url of ['/', '/intake/clarity', '/owner/intakes/' + randomUUID(), '/client/history']) {
+    const page = await call(url);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /RUHMAYA fixture/);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+  }
+  assert.equal((await call('/_ruhmaya/assets/app.js')).status, 200);
+  assert.equal((await call('/_ruhmaya/ruhmaya.html')).status, 401);
+  assert.equal((await call('/brainer/')).status, 401);
+  assert.equal((await call('/api/owner/intakes')).status, 401);
+  assert.equal((await call('/api/staff/session', 'GET', undefined, 'test-client-session=verified')).status, 401);
+  assert.equal((await call('/api/client/session', 'GET', undefined, await signIn('owner'))).status, 401);
+  assert.equal((await call('/api/public/intake', 'POST', validIntake)).status, 401);
+  assert.deepEqual(await (await call('/api/public/client-access')).json(), {
+    signInPath: '/identity/client', signInBeforeIntake: true
+  });
+  const client = await call('/api/client/session', 'GET', undefined, 'test-client-session=verified');
+  assert.equal(client.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await client.json(), { kind: 'client', id: clientId });
+});
+
+test('authorised catalogue edit changes the next public read and quote', async t => {
+  const { call, signIn, services } = await fixture(t);
+  const initial = await (await call('/api/public/services')).json();
+  assert.deepEqual(initial.map((row: { id: string; amountMinor: number }) => [row.id, row.amountMinor]), [
+    ['clarity', 99_900], ['self-discovery', 399_900], ['progress', 119_900]
+  ]);
+  assert.equal(initial[0].durationMinutes, 45);
+  assert.equal(initial[1].sessionCount, 4);
+  assert.equal(initial[1].programmeWeeks, 4);
+  assert.equal(initial[1].durationMinutes, null);
+  assert.equal(initial[2].priceBasis, null);
+  assert.equal(initial[2].schedulingEligible, false);
+  const path = '/api/owner/services/clarity';
+  const update = { amountMinor: 109_900, description: 'Updated clarity description.' };
+  assert.equal((await call(path, 'PATCH', update)).status, 401);
+  assert.equal((await call(path, 'PATCH', update, await signIn('outsider'))).status, 403);
+  const owner = await signIn('owner');
+  assert.equal((await call(path, 'PATCH', { amountMinor: -1 }, owner)).status, 400);
+  assert.equal((await call(path, 'PATCH', update, owner)).status, 200);
+  assert.equal((await (await call('/api/public/services/clarity')).json()).description, update.description);
+  assert.equal((await services.catalogue.quote('clarity')).amountMinor, update.amountMinor);
+});
+
+test('intake and enquiries are saved before failed email and reflection fields are rejected', async t => {
+  const notified: { submissionId: string; recipient: string }[] = [];
+  let existsBeforeEmail: (kind: 'intake' | 'enquiry', id: string) => Promise<unknown>;
+  const { call, signIn, services } = await fixture(t, {
+    env: { RUHMAYA_SUBMISSION_POLICY: submissionPolicy },
+    email: {
+      async submit(notice) {
+        assert(await existsBeforeEmail(notice.kind, notice.submissionId));
+        notified.push(notice);
+        throw new Error('Fixture delivery failure');
+      },
+      async status() { return undefined; }
+    }
+  });
+  const system: Principal = { kind: 'staff', id: 'owner', role: 'owner' };
+  existsBeforeEmail = (kind, id) => services.submissions.readForStaff(system, kind, id);
+  const owner = await signIn('owner');
+  const badEnquiry = await call('/api/public/enquiries', 'POST', { ...validEnquiry, email: 'bad', name: '' });
+  assert.equal(badEnquiry.status, 400);
+  assert.deepEqual((await badEnquiry.json()).error.issues.map((issue: { path: string }) => issue.path), ['name', 'email']);
+  const badIntake = await call('/api/public/intake', 'POST', { ...validIntake, answers: { reflectionEntry: 'private', goal: '' } });
+  assert.equal(badIntake.status, 400);
+  assert.deepEqual((await badIntake.json()).error.issues.map((issue: { path: string }) => issue.path), ['answers.goal', 'answers.reflectionEntry']);
+  const missingConsent = await call('/api/public/intake', 'POST', { ...validIntake, consent: false });
+  assert.equal((await missingConsent.json()).error.issues[0].path, 'consent');
+  assert.equal((await call('/api/public/intake/progress')).status, 503);
+  assert.equal((await call('/api/public/reflections', 'POST', { entry: 'private' })).status, 404);
+  assert.equal((await call('/api/reflections', 'POST', { entry: 'private' }, owner)).status, 404);
+  const enquiries = await call('/api/public/enquiries', 'POST', validEnquiry);
+  assert.equal(enquiries.status, 201);
+  const { enquiryId } = await enquiries.json();
+  const intake = await call('/api/public/intake', 'POST', validIntake);
+  assert.equal(intake.status, 201);
+  const { intakeId, receiptToken } = await intake.json();
+  const ref = await services.submissions.resolveAccepted({ intakeId, serviceId: 'clarity', receiptToken });
+  assert(ref.clientId);
+  await assert.rejects(services.submissions.resolveAccepted({ intakeId, serviceId: 'self-discovery', receiptToken }), /Access denied/);
+  await assert.rejects(services.submissions.resolveAccepted({ intakeId, serviceId: 'clarity', receiptToken: 'a'.repeat(64) }), /Access denied/);
+  assert.deepEqual(notified.map(notice => [notice.submissionId, notice.recipient]), [[enquiryId, 'staff@example.test'], [intakeId, 'staff@example.test']]);
+  assert.equal((await call('/api/public/enquiries/' + enquiryId)).status, 404);
+  assert.equal((await call('/api/owner/enquiries')).status, 401);
+  const savedEnquiry = await (await call('/api/owner/enquiries/' + enquiryId, 'GET', undefined, owner)).json();
+  assert.equal(savedEnquiry.delivery.state, 'failed');
+  assert.equal(savedEnquiry.message, validEnquiry.message);
+  const path = '/api/owner/intakes/' + intakeId;
+  const savedIntake = await (await call(path, 'GET', undefined, owner)).json();
+  assert.equal(savedIntake.delivery.state, 'failed');
+  assert.equal(savedIntake.receiptDigest, undefined);
+  assert.equal(savedIntake.consent.wording, fixtureForm.consent);
+  assert.equal((await call(path, 'DELETE', undefined, owner)).status, 204);
+  assert.equal((await call(path, 'GET', undefined, owner)).status, 404);
+  await assert.rejects(services.submissions.resolveAccepted({ intakeId, serviceId: 'clarity', receiptToken }), /Access denied/);
+});
+
+test('unapproved client access and intake are disabled in the normal host', async t => {
+  const { call } = await fixture(t);
+  assert.equal((await call('/api/client/clients/' + randomUUID() + '/history')).status, 404);
+  assert.equal((await call('/api/public/intake/clarity')).status, 503);
+  assert.equal((await call('/api/public/intake', 'POST', validIntake)).status, 503);
+  assert.equal((await call('/api/public/booking/availability/clarity')).status, 404);
+  assert.equal((await call('/api/public/aladin/visitor', 'POST', { question: 'Clarity' })).status, 404);
+});
+
+test('history shows four appointments and source corrections under current permissions', async t => {
+  const clientId = randomUUID();
+  const otherId = randomUUID();
+  const purchaseId = randomUUID();
+  const sessions = Array.from({ length: 4 }, (_, i) => ({
+    clientId, purchaseId, sessionId: randomUUID(), serviceId: 'self-discovery' as const,
+    startsAt: new Date(Date.UTC(2027, 0, 1 + 7 * i)).toISOString(), timeZone: 'Asia/Kolkata', status: 'confirmed'
+  }));
+  const payments = [{ clientId, purchaseId, paymentId: randomUUID(), amountMinor: 399_900, currency: 'INR', status: 'pending' }];
+  const summaries = [
+    { clientId, sessionId: sessions[0].sessionId, summaryId: randomUUID(), status: 'ready', keyPoints: ['A previous summary.'], nextSteps: [], updatedAt: 100 },
+    { clientId: otherId, sessionId: sessions[1].sessionId, summaryId: randomUUID(), status: 'ready', keyPoints: ['Other client data.'], nextSteps: [], updatedAt: 100 }
+  ];
+  const history: HistorySources = {
+    bookings: async () => sessions,
+    payments: async () => payments,
+    summaries: async () => summaries,
+    recordings: async () => [{ clientId, sessionId: sessions[0].sessionId, recordingId: 'recording-id', status: 'ready' }],
+    followUps: async () => [{ clientId, sessionId: sessions[0].sessionId, followUpId: 'f1', status: 'pending', pending: true, nextStep: 'Agree a date.' }]
+  };
+  const { call, signIn, services } = await fixture(t, {
+    env: { RUHMAYA_SUBMISSION_POLICY: submissionPolicy }, history,
+    clients: {
+      actions: ['history:read', 'booking:read', 'summary:read', 'preference:write'],
+      authenticate: async req => req.get('authorization') === 'Fixture client' ? { kind: 'client', id: clientId } : undefined
+    }
+  });
+  await services.access.registerClient(clientId);
+  await services.access.registerClient(otherId);
+  await services.submissions.acceptIntake(validIntake, { kind: 'client', id: clientId });
+  const owner = await signIn('owner');
+  const instructor = await signIn('assigned');
+  const outsider = await signIn('outsider');
+  const path = '/api/owner/clients/' + clientId;
+  assert.equal((await call(path + '/assignment', 'PUT', { instructorId: 'assigned' }, owner)).status, 200);
+  const readStaff = () => call(path + '/history', 'GET', undefined, instructor);
+  const first = await (await readStaff()).json();
+  assert.equal(first.sessions.length, 4);
+  assert.equal(first.sessions[0].pendingNextSteps[0].nextStep, 'Agree a date.');
+  assert.equal(first.sessions[1].summary, null);
+  assert.equal(first.intake[0].answers.goal, validIntake.answers.goal);
+  assert.equal(first.payments[0].status, 'pending');
+  assert.equal((await call(path + '/history', 'GET', undefined, outsider)).status, 403);
+  assert.equal((await call(path + '/preferences', 'PUT', { key: 'communication', value: 'Email', sourceRef: 'intake-v1' }, instructor)).status, 200);
+  await services.context.setObservation({
+    kind: 'delegated', actor: { kind: 'staff', id: 'assigned', role: 'instructor' },
+    workflowId: 'follow-up', grants: [{ action: 'observation:write', clientId }]
+  }, clientId, { key: 'communication', value: 'AI observation', inferenceId: 'inference-1' });
+  payments[0].status = 'successful';
+  sessions[1].startsAt = '2027-01-09T00:00:00.000Z';
+  summaries[0].keyPoints = ['Corrected summary.'];
+  const second = await (await readStaff()).json();
+  assert.equal(second.sessions[1].startsAt, sessions[1].startsAt);
+  assert.deepEqual(second.sessions[0].summary.keyPoints, ['Corrected summary.']);
+  assert.equal(second.payments[0].status, 'successful');
+  assert.equal(second.preferences.find((row: { source: { kind: string } }) => row.source.kind === 'ai').source.inferenceId, 'inference-1');
+  assert.equal(second.preferences.find((row: { source: { kind: string } }) => row.source.kind === 'explicit').source.sourceRef, 'intake-v1');
+  const clientHeaders = { Authorization: 'Fixture client' };
+  const client = await (await call('/api/client/clients/' + clientId + '/history', 'GET', undefined, undefined, clientHeaders)).json();
+  assert.equal(client.intake[0].answers, undefined);
+  assert.equal(client.sessions[0].summary, null);
+  assert.deepEqual(client.sessions[0].recordings, []);
+  assert.deepEqual(client.sessions[0].pendingNextSteps, []);
+  assert.equal(client.preferences.length, 1);
+  assert.equal((await call('/api/client/clients/' + otherId + '/history', 'GET', undefined, undefined, clientHeaders)).status, 403);
+  const delegated: Principal = {
+    kind: 'delegated', actor: { kind: 'staff', id: 'assigned', role: 'instructor' },
+    workflowId: 'context-agent', grants: [{ action: 'history:read', clientId }]
+  };
+  const limited = await services.context.read(delegated, clientId);
+  assert.equal(limited.sessions.length, 0);
+  assert.equal(limited.intake[0].answers, undefined);
+  await assert.rejects(services.context.read(delegated, otherId), /Access denied/);
+});
+
+test('private chat preserves order and idempotency and checks the live assignment', async t => {
+  const clientId = randomUUID();
+  const otherId = randomUUID();
+  const { call, signIn, services } = await fixture(t, {
+    clients: {
+      actions: ['chat:read', 'chat:send', 'history:read'],
+      authenticate: async req => {
+        if (req.get('authorization') === 'Fixture client') return { kind: 'client', id: clientId };
+        if (req.get('authorization') === 'Fixture outsider') return { kind: 'client', id: otherId };
+      }
+    }
+  });
+  await services.access.registerClient(clientId);
+  await services.access.registerClient(otherId);
+  const owner = await signIn('owner');
+  const assigned = await signIn('assigned');
+  const outsider = await signIn('outsider');
+  const ownerPath = '/api/owner/clients/' + clientId;
+  const clientPath = '/api/client/clients/' + clientId;
+  const auth = { Authorization: 'Fixture client' };
+  assert.equal((await call(ownerPath + '/assignment', 'PUT', { instructorId: 'assigned' }, owner)).status, 200);
+  const { threadId } = await (await call(clientPath + '/chat', 'GET', undefined, undefined, auth)).json();
+  assert(threadId);
+  const messages = '/chat/' + threadId + '/messages';
+  const payload = { requestId: randomUUID(), text: 'First message' };
+  const repeated = await Promise.all([1, 2].map(() => call(clientPath + messages, 'POST', payload, undefined, auth)));
+  assert.deepEqual(repeated.map(response => response.status), [201, 201]);
+  const repeatedIds = await Promise.all(repeated.map(async response => (await response.json()).messageId));
+  assert.equal(repeatedIds[0], repeatedIds[1]);
+  assert.equal((await call(clientPath + messages, 'POST', { ...payload, text: 'Different' }, undefined, auth)).status, 409);
+  assert.equal((await call(ownerPath + messages, 'POST', { requestId: randomUUID(), text: 'Second message' }, assigned)).status, 201);
+  const history = await (await call(ownerPath + messages, 'GET', undefined, assigned)).json();
+  assert.deepEqual(history.items.map((row: { text: string }) => row.text), ['First message', 'Second message']);
+  assert.equal((await call(ownerPath + messages, 'GET', undefined, outsider)).status, 403);
+  assert.equal((await call(clientPath + messages, 'POST', { requestId: randomUUID(), text: 'Other' }, undefined, { Authorization: 'Fixture outsider' })).status, 403);
+  assert.equal((await (await call(clientPath + '/history', 'GET', undefined, undefined, auth)).json()).thread.threadId, threadId);
+  assert.equal((await call(ownerPath + '/assignment', 'PUT', { instructorId: 'outsider' }, owner)).status, 200);
+  assert.equal((await call(ownerPath + messages, 'GET', undefined, assigned)).status, 403);
+  assert.equal((await call(ownerPath + messages, 'GET', undefined, outsider)).status, 403);
+  const next = await (await call(clientPath + '/chat', 'GET', undefined, undefined, auth)).json();
+  assert.notEqual(next.threadId, threadId);
+  const nextHistory = await (await call(clientPath + '/chat/' + next.threadId + '/messages', 'GET', undefined, undefined, auth)).json();
+  assert.deepEqual(nextHistory.items, []);
+});
+
+const mongoUri = process.env.RUHMAYA_TEST_MONGODB_URI;
+test('MongoDB shares Brainer lifecycle and persists staff sessions, catalogue edits and submissions across restarts', { skip: !mongoUri }, async t => {
+  const env = {
+    BRAINER_MODE: 'production', MONGODB_URI: mongoUri, MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
+    RUHMAYA_SUBMISSION_POLICY: submissionPolicy
+  };
+  const first = await fixture(t, { env: { ...env, RUHMAYA_SUBMISSION_POLICY: undefined } });
+  const owner = await first.signIn('owner');
+  assert(owner.startsWith('__Host-ruhmaya_staff='));
+  assert.equal((await first.call('/api/owner/services/clarity', 'PATCH', { amountMinor: 88_800 }, owner)).status, 200);
+  const receipt = await (await first.call('/api/public/enquiries', 'POST', validEnquiry)).json();
+  const database = first.services.db;
+  assert(database);
+  assert.equal(await database.collection('ruhmaya_enquiries').countDocuments(), 1);
+  assert((await database.listCollections({}, { nameOnly: true }).toArray()).some(collection => collection.name === 'brainer_requests'));
+  assert((await database.collection('ruhmaya_staff_sessions').indexes()).some(index => index.expireAfterSeconds === 0));
+  await first.close();
+  const restarted = await fixture(t, { env });
+  assert.equal((await restarted.call('/api/staff/session', 'GET', undefined, owner)).status, 200);
+  assert.equal((await (await restarted.call('/api/public/services/clarity')).json()).amountMinor, 88_800);
+  const enquiry = await (await restarted.call('/api/owner/enquiries/' + receipt.enquiryId, 'GET', undefined, owner)).json();
+  assert.equal(enquiry.delivery.state, 'unconfigured');
+  assert.equal(Date.parse(enquiry.expiresAt), enquiry.createdAt + 10 * 86_400_000);
+  assert.equal((await restarted.call('/api/staff/session', 'DELETE', undefined, owner)).status, 204);
+  assert.equal((await restarted.call('/api/configuration', 'GET', undefined, owner)).status, 401);
+});
+
+test('mounted Booking and Aladin reconcile verified payments, slot conflicts, meeting details and reminders', { skip: !mongoUri }, async t => {
+  let now = Date.parse('2027-01-04T01:00:00Z');
+  let workflowVersion = 'v1';
+  const start = '2027-01-04T04:30:00.000Z';
+  const zone = 'Asia/Kolkata';
+  const clientId = randomUUID();
+  const otherId = randomUUID();
+  const meet = 'https://meet.google.com/abc-defg-hij';
+  const mail = new Map<string, { subject: string; text: string; to: string }>();
+  const disabledOwner = {
+    async outcome() { return undefined; },
+    async dispatch() { return { status: 'rejected', code: 'fixture_disabled' } as const; }
+  };
+  const host = await fixture(t, {
+    env: {
+      BRAINER_MODE: 'production', MONGODB_URI: mongoUri,
+      MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
+      RUHMAYA_SUBMISSION_POLICY: submissionPolicy
+    },
+    clients: {
+      actions: ['booking:read', 'booking:change', 'history:read'],
+      async authenticate(req) {
+        if (req.get('authorization') === 'Fixture buyer') return { kind: 'client', id: clientId };
+        if (req.get('authorization') === 'Fixture other buyer') return { kind: 'client', id: otherId };
+      }
+    },
+    booking: {
+      now: () => now,
+      worker: { pollMs: 15 },
+      async approvedEmail(_principal, source, draft) {
+        return source.type === 'follow_up' && draft.to === validEnquiry.email && draft.subject === 'Approved follow-up';
+      },
+      clientEmail: async () => validEnquiry.email,
+      online: () => true,
+      calendar: { async busy() { return []; }, async sync() { return { meet: 'ready', joinUrl: meet }; }, async cancel() {} },
+      gateway: {
+        async createCheckout(quote) { return { providerAttemptId: 'fixture-' + quote.attemptId, url: 'https://checkout.example.test/' + quote.attemptId }; },
+        async verify(webhook) {
+          if (webhook.headers['x-fixture-signature'] === 'test-signature') return JSON.parse(webhook.body.toString());
+        },
+        async inspect(quote) { return { ...quote, eventId: 'fixture-correction', status: 'successful', refundedMinor: 100 }; }
+      },
+      mail: {
+        async send(draft) {
+          mail.set(draft.id, draft);
+          return { providerMessageId: 'fixture-' + draft.id };
+        }
+      },
+      submissionNotice: notice => ({ subject: 'Staff submission', text: notice.ownerPath }),
+      policy: {
+        flow: 'pay_before_confirmation_without_hold', unpaidMinutes: 60, maxPaymentAttempts: 3, reminderBeforeMinutes: 60,
+        change: () => true,
+        notices: notice => [{
+          recipientKey: 'visitor',
+          draft: {
+            to: notice.visitorEmail, subject: notice.kind,
+            text: [notice.serviceName, notice.start, notice.zone, notice.joinUrl].filter(Boolean).join(' ')
+          }
+        }]
+      }
+    },
+    aladin: {
+      runFollowUps: true, now: () => now, pollMs: 15,
+      bookingFollowUpEmail: {
+        async principal(_workflow, trigger, actionId) {
+          return {
+            kind: 'delegated', actor: { kind: 'staff', id: 'assigned', role: 'instructor' }, workflowId: actionId,
+            grants: [{ action: 'followup:write', clientId: trigger.clientId, sessionId: trigger.sessionId }]
+          };
+        },
+        async render() { return { to: validEnquiry.email, subject: 'Approved follow-up', text: 'Your follow-up from RUHMAYA.' }; }
+      },
+      inferencePolicy: () => undefined,
+      publicContent: {
+        enquiryPath: '/contact', answers: [],
+        offeringQuestions: [{ offeringId: 'clarity', questions: ['Clarity'] }],
+        catalogue: async () => (await host.services.catalogue.list()).map(service => ({ ...service, offeringPath: '/offerings/' + service.id }))
+      },
+      sources: { async resolve() { return undefined; } },
+      followUpDependencies: {
+        rules: () => [{ ruleId: 'confirmed', ruleVersion: workflowVersion, event: 'booking.confirmed', delayMs: 30 * 60_000,
+          action: { owner: 'email', templateId: 'confirmation-followup', generate: false } }],
+        eligible: async () => true,
+        draftContext: async () => { throw new Error('No approved fixture workflow'); },
+        owners: { booking: disabledOwner, email: disabledOwner, 'user-context': disabledOwner }
+      }
+    }
+  });
+  const { call, signIn, services } = host;
+  const owner = await signIn('owner');
+  const instructor = await signIn('assigned');
+  const outsider = await signIn('outsider');
+  const buyer = { Authorization: 'Fixture buyer' };
+  const booking = '/api/client/booking';
+  const staff = '/api/owner/booking';
+  const aladin = '/api/owner/aladin';
+  await services.access.registerClient(clientId);
+  await services.access.registerClient(otherId);
+  assert.equal((await call('/api/owner/clients/' + clientId + '/assignment', 'PUT', { instructorId: 'assigned' }, owner)).status, 200);
+
+  assert.equal((await call(staff + '/schedule', 'GET')).status, 401);
+  assert.equal((await call(staff + '/schedule', 'PUT', {
+    zone, stepMinutes: 15, noticeMinutes: 0, horizonDays: 30, hours: [{ weekday: 1, startMinute: 480, endMinute: 1080 }]
+  }, owner)).status, 200);
+  const availability = '/api/public/booking/availability/clarity?from=' + start + '&to=2027-01-04T05:30:00.000Z';
+  assert((await (await call(availability)).json()).slots.some((slot: { start: string }) => slot.start === start));
+  const visitor = await (await call('/api/public/aladin/visitor', 'POST', { question: 'Clarity' })).json();
+  assert.equal(visitor.offering.amountMinor, 99_900);
+  assert.equal((await call('/api/public/aladin/admin', 'POST', { kind: 'context' }, owner)).status, 404);
+
+  const intake = await (await call('/api/public/intake', 'POST', validIntake, undefined, buyer)).json();
+  async function purchase(date: string) {
+    const response = await call(booking + '/purchases', 'POST', {
+      requestKey: randomUUID(), serviceId: 'clarity', intakeId: intake.intakeId, starts: [date]
+    }, undefined, buyer);
+    assert.equal(response.status, 201);
+    return response.json();
+  }
+  const first = await purchase(start);
+  const second = await purchase('2027-01-04T04:45:00.000Z');
+  assert.equal((await call(booking + '/purchases/' + first.purchaseId, 'GET', undefined, undefined, { Authorization: 'Fixture other buyer' })).status, 403);
+
+  async function checkout(purchaseId: string, amountMinor = 99_900) {
+    const response = await call(booking + '/purchases/' + purchaseId + '/checkout', 'POST', { amountMinor, currency: 'INR' }, undefined, buyer);
+    assert.equal(response.status, 200);
+    const { url: _url, status: _status, ...quote } = await response.json();
+    return { ...quote, providerAttemptId: 'fixture-' + quote.attemptId };
+  }
+  async function callback(quote: object, status: string, eventId = randomUUID()) {
+    return call('/api/callbacks/booking/payment', 'POST', { ...quote, status, eventId }, undefined, { 'X-Fixture-Signature': 'test-signature' });
+  }
+  async function result(purchaseId: string) {
+    return (await call(booking + '/purchases/' + purchaseId, 'GET', undefined, undefined, buyer)).json();
+  }
+  async function waitFor<T>(read: () => Promise<T>, ready: (result: T) => boolean) {
+    const until = Date.now() + 5000;
+    for (;;) {
+      const result = await read();
+      if (ready(result)) return result;
+      if (Date.now() >= until) assert.fail('Fixture did not reach the expected state: ' + JSON.stringify(result));
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+
+  const unsuccessful = await checkout(first.purchaseId);
+  assert.equal((await callback(unsuccessful, 'failed')).status, 204);
+  assert.equal((await result(first.purchaseId)).payment.status, 'failed');
+  const success = await checkout(first.purchaseId);
+  const eventId = randomUUID();
+  assert.equal((await callback(success, 'successful', eventId)).status, 204);
+  assert.equal((await callback(success, 'successful', eventId)).status, 204);
+  const confirmed = await waitFor(() => result(first.purchaseId), result => result.sessions[0].joinUrl === meet);
+  const session = confirmed.sessions[0];
+  const followUpPath = (id: string) => aladin + '/sessions/' + id + '/follow-ups';
+  async function followUps(id: string) {
+    const response = await call(followUpPath(id), 'GET', undefined, instructor);
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const queued = await waitFor(() => followUps(session.sessionId), rows => rows.length === 1);
+  assert.equal(queued[0].state, 'pending');
+  assert.equal(queued[0].trigger.event, 'booking.confirmed');
+  const outbox = services.db!.collection('ruhmaya_booking_confirmations');
+  await waitFor(() => outbox.findOne({ sessionId: session.sessionId }), event => event?.published === true);
+  // Reprocess the committed event as if the first worker lost its acknowledgement.
+  workflowVersion = 'v2';
+  await outbox.updateOne({ sessionId: session.sessionId }, { $set: { published: false } });
+  await waitFor(() => outbox.findOne({ sessionId: session.sessionId }), event => event?.published === true);
+  const replayed = await followUps(session.sessionId);
+  assert.deepEqual(replayed.map((row: { _id: string }) => row._id), [queued[0]._id]);
+  assert.equal(replayed[0].workflow.ruleVersion, 'v1');
+  const override = await call(followUpPath(session.sessionId) + '/' + queued[0]._id, 'PATCH', {
+    state: 'cancelled', expectedRevision: replayed[0].revision
+  }, instructor);
+  assert.equal((await override.json()).state, 'cancelled');
+  assert.equal(session.status, 'confirmed');
+  assert.equal(session.startsAt ?? session.start, start);
+  assert.equal(session.zone, zone);
+  assert.equal(confirmed.payment.amountMinor, 99_900);
+  assert.equal(confirmed.payment.currency, 'INR');
+  assert.equal(confirmed.payment.status, 'successful');
+  assert.equal((await call(staff + '/purchases/' + first.purchaseId, 'GET', undefined, outsider)).status, 403);
+  const operational = await (await call(staff + '/purchases/' + first.purchaseId, 'GET', undefined, instructor)).json();
+  assert.equal(operational.sessions[0].calendar.joinUrl, meet);
+  assert.equal(operational.sessions[0].links.intake._id, intake.intakeId);
+  assert.equal(operational.payment.find((payment: { attemptId: string }) => payment.attemptId === success.attemptId).amountMinor, 99_900);
+  assert.equal((await callback(await checkout(second.purchaseId), 'successful')).status, 204);
+  const conflict = await waitFor(() => result(second.purchaseId), result => result.sessions[0].status === 'unavailable');
+  assert.equal(conflict.payment.status, 'successful');
+  assert.equal(conflict.sessions[0].joinUrl, undefined);
+  assert(!(await (await call(availability)).json()).slots.some((slot: { start: string }) => slot.start === start));
+
+  now = Date.parse(start) - 60 * 60 * 1000;
+  const reminder = await waitFor(async () => [...mail.values()].find(draft => draft.subject === 'reminder'), Boolean);
+  assert.equal(reminder?.to, validEnquiry.email);
+  assert.equal(reminder?.text, ['Clarity', start, zone, meet].join(' '));
+  assert.equal([...mail.values()].filter(draft => draft.subject === 'confirmation').length, 1);
+  assert.equal([...mail.values()].filter(draft => draft.subject === 'Approved follow-up').length, 0);
+  assert.equal((await call('/api/owner/services/clarity', 'PATCH', { amountMinor: 109_900 }, owner)).status, 200);
+  assert.equal((await result(first.purchaseId)).payment.amountMinor, 99_900);
+  const newPurchase = await purchase('2027-01-04T08:00:00.000Z');
+  assert.equal(newPurchase.payment.amountMinor, 109_900);
+  const updatedOffering = await (await call('/api/public/aladin/visitor', 'POST', { question: 'Clarity' })).json();
+  assert.equal(updatedOffering.offering.amountMinor, 109_900);
+  assert.equal((await callback(await checkout(newPurchase.purchaseId, 109_900), 'successful')).status, 204);
+  const secondConfirmed = await waitFor(() => result(newPurchase.purchaseId), result => result.sessions[0].status === 'confirmed');
+  const secondSession = secondConfirmed.sessions[0].sessionId;
+  const secondAction = await waitFor(() => followUps(secondSession), rows => rows.length === 1);
+  assert.equal(secondAction[0].workflow.ruleVersion, 'v2');
+  now = secondAction[0].dueAt;
+  const sentAction = await waitFor(() => followUps(secondSession), rows => rows[0]?.state === 'completed');
+  await waitFor(async () => [...mail.values()].filter(draft => draft.subject === 'Approved follow-up'), rows => rows.length === 1);
+  assert.equal(sentAction[0].result.status, 'applied');
+  assert.equal((await followUps(session.sessionId))[0].state, 'cancelled');
+
+  const target = { kind: 'context', sessionId: session.sessionId };
+  assert.equal((await call(aladin + '/admin', 'POST', target, outsider)).status, 403);
+  assert.equal((await call(aladin + '/admin', 'POST', target, instructor)).status, 200);
+  const summaries = services.db?.collection('aladin_summaries');
+  assert(summaries);
+  const version = randomUUID();
+  await summaries.insertOne({
+    _id: session.sessionId, clientId, sessionId: session.sessionId, revision: 1, status: 'completed', updatedAt: now,
+    current: {
+      version, source: { kind: 'approved-notes', id: 'notes-fixture', version: '1' }, inferenceId: randomUUID(), updatedAt: now,
+      keyPoints: ['Original key point.'], nextSteps: ['Original next step.']
+    }
+  });
+  const correctedStart = '2027-01-04T07:00:00.000Z';
+  const move = await call(aladin + '/admin', 'POST', {
+    kind: 'schedule', sessionId: session.sessionId, operationId: randomUUID(), change: { kind: 'reschedule', start: correctedStart }
+  }, instructor);
+  assert.equal(move.status, 200);
+  assert.equal((await move.json()).outcome.status, 'applied');
+  assert.equal((await call(aladin + '/sessions/' + session.sessionId + '/summary', 'PATCH', {
+    expectedVersion: version, summary: { keyPoints: ['Corrected key point.'], nextSteps: [] }
+  }, instructor)).status, 200);
+  assert.equal((await call(staff + '/purchases/' + first.purchaseId + '/payments/' + success.attemptId + '/reconcile', 'POST', undefined, owner)).status, 204);
+  const history = await (await call('/api/owner/clients/' + clientId + '/history', 'GET', undefined, instructor)).json();
+  const corrected = history.sessions.find((row: { sessionId: string }) => row.sessionId === session.sessionId);
+  assert.equal(corrected.startsAt, correctedStart);
+  assert.deepEqual(corrected.summary.keyPoints, ['Corrected key point.']);
+  assert.equal(history.payments.find((row: { paymentId: string }) => row.paymentId === success.attemptId).status, 'partially_refunded');
+});

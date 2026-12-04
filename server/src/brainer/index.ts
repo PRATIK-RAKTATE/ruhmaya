@@ -1,7 +1,7 @@
 import { inferenceMethods } from './inference.js';
 import { buildRuntime } from './runtime.js';
 export { BrainerError } from './contracts.js';
-export type { Capability, Tier, Input, Outputs, Result, StreamChunk, SpeechChunk, ImageChunk, StreamingCapability, StreamOutputs, Usage, ErrorCode, ChatOutput } from './contracts.js';
+export type { Capability, Tier, Input, Outputs, Result, StreamChunk, SpeechChunk, ImageChunk, StreamingCapability, StreamOutputs, Usage, ErrorCode, ChatOutput, OperationContext } from './contracts.js';
 export type { Brainer, InferenceRequest } from './inference.js';
 
 export interface BrainerClient {

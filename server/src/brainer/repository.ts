@@ -1,7 +1,7 @@
 import { MongoClient } from 'mongodb';
 import type { Db, Filter, ClientSession } from 'mongodb';
 import { BrainerError, configurationSchema, emptyConfiguration } from './contracts.js';
-import type { Capability, Configuration, ErrorCode, Model, Tier, Usage } from './contracts.js';
+import type { AttemptCost, Capability, Configuration, ErrorCode, Model, OperationContext, Tier, Usage } from './contracts.js';
 
 export const dayMs = 86_400_000;
 export type Principal = { id: string; role: 'admin' | 'operator' | 'analyst' | 'payload-reader' };
@@ -9,6 +9,7 @@ export type RequestStatus = 'running' | 'success' | 'error' | 'cancelled' | 'rej
 export type RequestError = { code: ErrorCode; providerStatus?: number };
 export type Attempt = {
   number: number; id: string; requestedModel: string; actualModel?: string; provider?: string; generationId?: string;
+  providerRequestId?: string; retry?: number; cost?: AttemptCost;
   startedAt: number; finishedAt?: number; latencyMs?: number; ttftMs?: number;
   status: 'running' | 'success' | 'error' | 'cancelled'; error?: RequestError; usage: Usage; reserveUnits: number;
   delivered?: boolean; reconciledAt?: number; nextReconcileAt?: number;
@@ -22,7 +23,7 @@ export type RequestRecord = {
   _id: string; requestId: string; capability: Capability; tier: Tier; configVersion: string;
   status: RequestStatus; startedAt: number; finishedAt?: number; latencyMs?: number; ttftMs?: number;
   model?: string; provider?: string; reconcilesAt?: number; error?: RequestError; usage: Usage; retries: number; unknownCostAttempts?: number;
-  leaseUntil: number; attempts: Attempt[]; admission?: { monthId: string; reserved: number };
+  leaseUntil: number; attempts: Attempt[]; operation?: OperationContext; admission?: { monthId: string; reserved: number };
 };
 export type Ledger = {
   _id: string; month: string; spent: number; reserved: number;
@@ -103,7 +104,7 @@ class MongoSession implements DataSession {
 }
 
 export class MongoRepository extends MongoSession implements Repository {
-  private constructor(private readonly client: MongoClient, private readonly database: Db) { super(database); }
+  private constructor(private readonly client: MongoClient, readonly database: Db) { super(database); }
   static async connect(uri: string, database?: string) {
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000, socketTimeoutMS: 10_000, waitQueueTimeoutMS: 5000,
       ignoreUndefined: true, writeConcern: { w: 'majority' } });
@@ -142,6 +143,7 @@ export class MongoRepository extends MongoSession implements Repository {
       this.col('rates').createIndex({ deleteAt: 1 }, { expireAfterSeconds: 0 }),
       this.col('requests').createIndex({ startedAt: -1, _id: 1 }),
       this.col('requests').createIndex({ requestId: 1, startedAt: -1 }),
+      this.col('requests').createIndex({ 'operation.operationId': 1, startedAt: -1 }, { sparse: true }),
       this.col('requests').createIndex({ model: 1, startedAt: -1 }),
       this.col('requests').createIndex({ status: 1, startedAt: -1 }),
       this.col('requests').createIndex({ status: 1, leaseUntil: 1 }),
@@ -195,7 +197,9 @@ class MemorySession implements DataSession {
     return record && structuredClone(record);
   }
   async find<K extends Name>(name: K, filter: Query = {}, options: Options = {}) {
-    const property = (value: object, key: string) => (value as Record<string, string | number | undefined>)[key];
+    const property = (value: object, key: string) => key.split('.').reduce<unknown>(
+      (current, part) => current && typeof current === 'object' ? (current as Record<string, unknown>)[part] : undefined, value
+    ) as string | number | undefined;
     const matching = [...this.collection(name).values()].filter(row => Object.entries(filter).every(([key, condition]) => compare(property(row, key), condition)));
     if (options.sort) matching.sort((left, right) => {
       for (const [key, direction] of Object.entries(options.sort!)) {

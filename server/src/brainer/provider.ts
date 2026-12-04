@@ -7,7 +7,7 @@ export interface ProviderCall<C extends Capability> {
   capability: C; input: Input<C>; model: Model; route: Route; signal: AbortSignal;
   observe: (update: ProviderMetadata) => void;
 }
-export type ProviderMetadata = { model?: string; provider?: string; generationId?: string; usage: Usage };
+export type ProviderMetadata = { model?: string; provider?: string; generationId?: string; providerRequestId?: string; usage: Usage };
 export interface InferenceProvider {
   discover(signal: AbortSignal): Promise<Model[]>;
   generate<C extends Capability>(call: ProviderCall<C>): Promise<Result<C>>;
@@ -39,7 +39,9 @@ function metadata(value: Record<string, unknown>): ProviderMetadata {
     model: idString(value.model), provider: idString(value.provider), generationId: idString(value.generation_id ?? value.id),
     usage: usageSchema.parse({
       inputTokens: integer(usage.prompt_tokens ?? usage.input_tokens), outputTokens: integer(usage.completion_tokens ?? usage.output_tokens),
-      totalTokens: integer(usage.total_tokens), reportedUsd: numeric(usage.cost)
+      totalTokens: integer(usage.total_tokens),
+      cachedTokens: integer(record(usage.prompt_tokens_details ?? usage.input_tokens_details).cached_tokens),
+      audioSeconds: numeric(usage.seconds ?? value.duration), reportedUsd: numeric(usage.cost)
     })
   };
 }
@@ -117,17 +119,18 @@ function imageOutput(item: unknown): ImageOutput {
   return { url: string(source.url ?? record(source.image_url).url), b64: string(source.b64_json), mediaType: string(source.media_type) };
 }
 
-function observedSpeech(response: Response): ProviderMetadata {
+function responseMetadata(response: Response): ProviderMetadata {
   return {
     generationId: idString(response.headers.get('x-generation-id')), model: idString(response.headers.get('x-model')),
-    provider: idString(response.headers.get('x-provider')), usage: {}
+    provider: idString(response.headers.get('x-provider')),
+    providerRequestId: idString(response.headers.get('x-request-id')), usage: {}
   };
 }
 
 export class OpenRouter implements InferenceProvider {
   constructor(private readonly key: string, private readonly fetcher: typeof fetch = fetch) {}
 
-  private async send(path: string, signal: AbortSignal, payload?: object) {
+  private async send(path: string, signal: AbortSignal, payload?: object, observe?: ProviderCall<Capability>['observe']) {
     if (!this.key) throw new BrainerError('NO_ROUTE');
     let response: Response;
     try {
@@ -140,6 +143,7 @@ export class OpenRouter implements InferenceProvider {
       signal.throwIfAborted();
       throw new BrainerError('PROVIDER', true);
     }
+    observe?.(responseMetadata(response));
     if (response.ok) return response;
     await response.body?.cancel().catch(() => undefined);
     throw new BrainerError('PROVIDER', retryableStatus(response.status), response.status);
@@ -223,10 +227,9 @@ export class OpenRouter implements InferenceProvider {
     const path = call.model.endpoints[call.capability] ?? paths[call.capability];
     if (path !== paths[call.capability] && !(call.capability === 'image' && path === chatPath)) throw new BrainerError('NO_ROUTE');
     if (call.capability === 'video') return await this.video(call, this.payload(call, path)) as Result<C>;
-    const response = await this.send(path, call.signal, this.payload(call, path));
+    const response = await this.send(path, call.signal, this.payload(call, path), call.observe);
     if (call.capability === 'speech') {
-      const generated = observedSpeech(response);
-      call.observe(generated);
+      const generated = responseMetadata(response);
       const output = { audio: await readBytes(response, call.signal), contentType: response.headers.get('content-type') ?? 'application/octet-stream' };
       if (!output.audio.length) throw invalidResponse();
       return { ...generated, output } as unknown as Result<C>;
@@ -234,12 +237,17 @@ export class OpenRouter implements InferenceProvider {
     const parsed = await readJson(response, call.signal);
     const generated = metadata(parsed);
     call.observe(generated);
-    return { ...generated, output: normalize(call.capability, parsed, path) } as Result<C>;
+    const headers = responseMetadata(response);
+    return {
+      ...generated, model: generated.model ?? headers.model, provider: generated.provider ?? headers.provider,
+      generationId: generated.generationId ?? headers.generationId, providerRequestId: headers.providerRequestId,
+      output: normalize(call.capability, parsed, path)
+    } as Result<C>;
   }
 
   private async video<C extends Capability>(call: ProviderCall<C>, payload: object): Promise<Result<'video'>> {
     let value: Record<string, unknown>;
-    try { value = await readJson(await this.send(paths.video, call.signal, payload), call.signal); }
+    try { value = await readJson(await this.send(paths.video, call.signal, payload, call.observe), call.signal); }
     catch (error) {
       if (error instanceof BrainerError && [404, 429].includes(error.providerStatus ?? 0)) throw error;
       // The submission may have reached OpenRouter. Do not submit it a second time.
@@ -274,7 +282,7 @@ export class OpenRouter implements InferenceProvider {
   }
 
   async *stream(call: ProviderCall<'text' | 'vision'>) {
-    const response = await this.send(chatPath, call.signal, this.payload(call, chatPath, true));
+    const response = await this.send(chatPath, call.signal, this.payload(call, chatPath, true), call.observe);
     for await (const event of eventData(response, call.signal)) {
       if (event === '[DONE]') return;
       const value = eventRecord(event);
@@ -292,9 +300,8 @@ export class OpenRouter implements InferenceProvider {
     throw new BrainerError('PROVIDER', true);
   }
   async *streamSpeech(call: ProviderCall<'speech'>): AsyncIterable<SpeechChunk> {
-    const response = await this.send(paths.speech, call.signal, this.payload(call, paths.speech));
+    const response = await this.send(paths.speech, call.signal, this.payload(call, paths.speech), call.observe);
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
-    call.observe(observedSpeech(response));
     if (!contentType.startsWith('audio/') && !contentType.startsWith('application/octet-stream')) {
       await response.body?.cancel().catch(() => undefined);
       throw invalidResponse();
@@ -310,7 +317,7 @@ export class OpenRouter implements InferenceProvider {
 
   async *streamImage(call: ProviderCall<'image'>): AsyncIterable<ImageChunk> {
     if ((call.input.n ?? 1) !== 1) throw new BrainerError('VALIDATION');
-    const response = await this.send(paths.image, call.signal, this.payload(call, paths.image, true));
+    const response = await this.send(paths.image, call.signal, this.payload(call, paths.image, true), call.observe);
     if (!response.headers.get('content-type')?.includes('text/event-stream')) {
       const data = await readJson(response, call.signal);
       const observed = metadata(data);
@@ -346,7 +353,7 @@ export class OpenRouter implements InferenceProvider {
       model: idString(data.model), provider: idString(data.provider_name), generationId: idString(data.id),
       usage: {
         inputTokens: integer(data.native_tokens_prompt ?? data.tokens_prompt), outputTokens: integer(data.native_tokens_completion ?? data.tokens_completion),
-        reportedUsd: numeric(data.total_cost)
+        cachedTokens: integer(data.native_tokens_cached), reportedUsd: numeric(data.total_cost)
       }
     };
   }

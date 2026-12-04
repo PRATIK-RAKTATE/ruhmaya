@@ -1,0 +1,148 @@
+.rm-home {
+  --rm-home-space: clamp(2.75rem, 7vw, 6rem);
+  --rm-home-serif: Georgia, 'Times New Roman', serif;
+}
+
+.rm-home .rm-home-wrap { padding-block: 0; }
+
+.rm-home-hero {
+  padding-block: clamp(3.25rem, 7.2vw, 6rem);
+  color: var(--rm-surface);
+  background: radial-gradient(ellipse at 50% 0%, #30475d, var(--rm-ink) 75%);
+  text-align: center;
+}
+
+.rm-home-hero .rm-home-wrap {
+  display: grid;
+  justify-items: center;
+  gap: clamp(1.35rem, 3vw, 2rem);
+}
+
+.rm-home .rm-home-hero h1 {
+  font: 400 clamp(3.1rem, 9vw, 7.5rem)/.98 var(--rm-home-serif);
+  letter-spacing: -.055em;
+}
+
+.rm-home-hero p {
+  max-width: 36rem;
+  color: #edf0f2;
+  font-size: clamp(1rem, 1.7vw, 1.15rem);
+}
+
+.rm-home-hero .rm-actions, .rm-home-links { justify-content: center; }
+.rm-home-hero a:focus-visible { outline-color: var(--rm-gold); }
+.rm-home-hero .rm-action--secondary { border-color: #abb7c2; background: transparent; color: var(--rm-surface); }
+.rm-home-hero .rm-action--secondary:hover { background: #30475d; }
+
+.rm-home-links { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.rm-home-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--rm-gold);
+  font-size: .9rem;
+}
+.rm-home-links a:hover { color: var(--rm-surface); }
+
+.rm-home-split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: clamp(1.5rem, 6vw, 5rem);
+  padding-block: var(--rm-home-space);
+}
+
+.rm-home-copy { display: grid; gap: 1rem; }
+.rm-home-copy > p { max-width: 65ch; }
+
+.rm-home .rm-home-display {
+  color: var(--rm-ink);
+  font: 400 clamp(2.1rem, 4.5vw, 3.9rem)/1.06 var(--rm-home-serif);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+
+.rm-home-founder {
+  padding-inline: clamp(1.25rem, 4vw, 3.5rem);
+  padding-block: clamp(1.5rem, 5vw, 4rem);
+  background: var(--rm-tint);
+  border-radius: var(--rm-radius);
+}
+
+.rm-home-values {
+  padding-inline-start: clamp(1rem, 3vw, 2.5rem);
+  border-inline-start: 1px solid var(--rm-line);
+}
+
+.rm-home-values, .rm-home-foundations { display: grid; gap: 1.25rem; }
+.rm-home dt { color: var(--rm-accent); font-weight: 700; }
+.rm-home dd { margin-block-start: .2rem; }
+.rm-home-signature { color: var(--rm-accent); font-weight: 600; }
+
+.rm-home-approach {
+  display: grid;
+  gap: clamp(1.75rem, 4vw, 3rem);
+  padding-block: var(--rm-home-space);
+  border-block-start: 1px solid var(--rm-line);
+}
+
+#how-we-work { scroll-margin-block-start: 1.5rem; }
+
+.rm-home-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .65rem;
+  list-style: none;
+}
+
+.rm-home-steps > li {
+  display: grid;
+  align-content: start;
+  gap: .5rem;
+  padding: clamp(.85rem, 2vw, 1.5rem);
+  background: var(--rm-surface);
+  border: 1px solid var(--rm-line);
+  border-radius: var(--rm-radius);
+}
+.rm-home-steps span { color: var(--rm-accent); font-size: .8rem; font-weight: 700; }
+.rm-home-steps h4, .rm-home-concepts h4 { font-size: 1.05rem; }
+.rm-home-steps p, .rm-home-concepts li p { color: var(--rm-muted); font-size: .95rem; }
+
+.rm-home-support { padding-block: 0; }
+.rm-home-support h3, .rm-home-concepts h3 { font-size: 1.25rem; }
+
+.rm-home-concepts ul { margin-block-start: 1rem; list-style: none; }
+.rm-home-concepts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.6fr);
+  align-items: baseline;
+  gap: .5rem clamp(1rem, 3vw, 2rem);
+  padding-block: 1.1rem;
+  border-block-start: 1px solid var(--rm-line);
+}
+
+.rm-home-reminder {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  padding: clamp(1.5rem, 5vw, 4rem);
+  background: var(--rm-tint);
+  border-radius: var(--rm-radius) var(--rm-radius) 0 0;
+  text-align: center;
+}
+.rm-home-reminder .rm-home-display { max-width: 22ch; }
+
+@media (max-width: 52rem) {
+  .rm-home-steps { grid-template-columns: 1fr; }
+  .rm-home-steps > li {
+    grid-template-columns: 2ch minmax(0, 1fr);
+    align-items: baseline;
+    gap: .25rem .85rem;
+  }
+  .rm-home-steps p { grid-column: 2; }
+}
+
+@media (max-width: 40rem) {
+  .rm-home-split, .rm-home-concepts li { grid-template-columns: 1fr; }
+  .rm-home-values { padding-inline-start: 1rem; }
+}

@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
-import type { ErrorRequestHandler, Request } from 'express';
+import type { ErrorRequestHandler, Request, Response } from 'express';
 import { z } from 'zod';
-import { usd } from './accounting.js';
+import { attemptCost, usd } from './accounting.js';
 import { BrainerError, capabilities, errorOf, identifier, modelId, tiers } from './contracts.js';
 import type { ErrorCode } from './contracts.js';
 import { evaluationSchema } from './management.js';
@@ -12,11 +12,11 @@ import type { Attempt, Principal, Query } from './repository.js';
 import type { Runtime } from './runtime.js';
 
 const freeTestChatModel = 'openrouter/free';
-const managementActor: Principal = { id: 'management', role: 'admin' };
 const requestKey = z.string().regex(/^[a-f0-9]{64}$/);
 const phaseSchema = z.enum(['request', 'response']);
 const listSchema = z.object({
-  query: identifier.optional(), model: modelId.optional(), status: z.enum(['running', 'success', 'error', 'cancelled', 'rejected']).optional(),
+  query: identifier.optional(), operationId: identifier.optional(), model: modelId.optional(),
+  status: z.enum(['running', 'success', 'error', 'cancelled', 'rejected']).optional(),
   capability: z.enum(capabilities).optional(), tier: z.enum(tiers).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50), offset: z.coerce.number().int().min(0).max(10000).default(0),
   from: z.coerce.number().int().nonnegative().optional(), to: z.coerce.number().int().nonnegative().optional()
@@ -43,7 +43,8 @@ function outputSpeed(attempt?: Attempt) {
   if (duration > 0) return tokens * 1000 / duration;
 }
 
-export function createHttp(runtime: Runtime, assets = consolePath) {
+export function createHttp(runtime: Runtime, assets = consolePath, actorId = (_response: Response) => 'management') {
+  const managementActor = (res: Response): Principal => ({ id: actorId(res), role: 'admin' });
   const { repository, admin, storage } = runtime;
 
   const app = express();
@@ -88,11 +89,11 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
   });
   router.put('/configuration', async (req, res) => {
     const input = z.object({ expectedVersion: identifier, configuration: z.unknown() }).strict().parse(req.body);
-    res.json(await admin.changeConfig(managementActor.id, input.expectedVersion, input.configuration));
+    res.json(await admin.changeConfig(managementActor(res).id, input.expectedVersion, input.configuration));
   });
   router.post('/configuration/rollback', async (req, res) => {
     const input = z.object({ expectedVersion: identifier, version: identifier }).strict().parse(req.body);
-    res.json(await admin.changeConfig(managementActor.id, input.expectedVersion, undefined, input.version));
+    res.json(await admin.changeConfig(managementActor(res).id, input.expectedVersion, undefined, input.version));
   });
 
   let refreshingCatalog: ReturnType<typeof admin.refreshModels> | undefined;
@@ -138,6 +139,7 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
     const filters = listSchema.parse(req.query);
     const query: Query = {};
     if (filters.query) query.requestId = filters.query;
+    if (filters.operationId) query['operation.operationId'] = filters.operationId;
     if (filters.model) query.model = filters.model;
     if (filters.capability) query.capability = filters.capability;
     if (filters.tier) query.tier = filters.tier;
@@ -156,7 +158,7 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
           ...request, payloads: captures,
           outputTokensPerSecond: outputSpeed(row.attempts.findLast(attempt => attempt.status === 'success')),
           attempts: row.attempts.map(attempt => ({
-            ...attempt, configVersion: row.configVersion,
+            ...attempt, cost: attempt.cost ?? attemptCost(attempt.usage), configVersion: row.configVersion,
             payloadPhases: captures.filter(payload => payload.phase === 'request' || payload.attemptNumber === attempt.number).map(payload => payload.phase)
           }))
         };
@@ -167,7 +169,7 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
   router.get('/requests/:id/payload/:phase', async (req, res) => {
     const key = requestKey.parse(req.params.id);
     const phase = phaseSchema.parse(req.params.phase);
-    res.json(await storage.read(managementActor, key, phase));
+    res.json(await storage.read(managementActor(res), key, phase));
   });
 
   router.get('/usage', async (req, res) => {
@@ -194,9 +196,9 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
   });
   router.post('/prompts', async (req, res) => {
     const input = z.object({ name: identifier, template: z.string().min(1).max(200_000) }).strict().parse(req.body);
-    res.status(201).json(await admin.publishPrompt(managementActor.id, input.name, input.template));
+    res.status(201).json(await admin.publishPrompt(managementActor(res).id, input.name, input.template));
   });
-  router.get('/prompts/:id', async (req, res) => res.json(await admin.readPrompt(managementActor, z.uuid().parse(req.params.id))));
+  router.get('/prompts/:id', async (req, res) => res.json(await admin.readPrompt(managementActor(res), z.uuid().parse(req.params.id))));
 
   router.get('/evaluations', async (_req, res) => {
     res.json(await repository.find('evaluations', {}, { sort: { createdAt: -1 }, limit: 100 }));
@@ -207,7 +209,7 @@ export function createHttp(runtime: Runtime, assets = consolePath) {
     res.once('close', cancel);
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
-      res.status(201).json(await admin.compare(managementActor, evaluationSchema.parse(req.body), signal));
+      res.status(201).json(await admin.compare(managementActor(res), evaluationSchema.parse(req.body), signal));
     } finally { res.removeListener('close', cancel); }
   });
   router.get('/storage', async (_req, res) => {

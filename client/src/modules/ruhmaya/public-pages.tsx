@@ -1,0 +1,217 @@
+import { useState } from 'react';
+import { api, ApiError } from './api.js';
+import { useIntakeReceipts } from './intake-receipts.js';
+import type { IntakeReceipt } from './intake-receipts.js';
+import { useNavigation } from './navigation.js';
+import { paths } from './routes.js';
+import type { PageProps } from './routes.js';
+import { clientSignIn, useSessions } from './session.js';
+import type { ClientAccess } from './session.js';
+import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, issue, money, useFormAction, useResource } from './ui.js';
+
+export type Service = {
+  id: string; name: string; description: string | null; amountMinor: number; currency: 'INR';
+  priceBasis: 'session' | 'programme' | null; durationMinutes: number | null; sessionCount: number | null;
+  programmeWeeks: number | null; intakeRequired: boolean | null; schedulingEligible: boolean; pendingTerms: string[];
+};
+
+const enquiryFields = [
+  { key: 'name', label: 'Your name', length: 200, autoComplete: 'name' },
+  { key: 'email', label: 'Email address', length: 254, autoComplete: 'email' },
+  { key: 'areaOfInterest', label: 'Area of interest', length: 200 },
+  { key: 'message', label: 'Your message', length: 5000 }
+] as const;
+
+export function EnquiryForm() {
+  const action = useFormAction();
+  const [receipt, setReceipt] = useState<string>();
+  if (receipt) return <Notice tone="success"><strong>Enquiry received</strong><p>Reference {receipt}</p></Notice>;
+  return <form className="rm-form" noValidate onSubmit={event => {
+    const fields = new FormData(event.currentTarget);
+    void action.perform(async signal => {
+      const body = Object.fromEntries(enquiryFields.map(({ key }) => [key, fields.get(key)]));
+      const result = await api<{ enquiryId: string; status: 'accepted' }>('/api/public/enquiries', { method: 'POST', body, signal });
+      setReceipt(result.enquiryId);
+    }, { event });
+  }}>
+    <RequestError error={action.error}/>
+    {enquiryFields.map(({ key, label, length, ...field }) => <Field key={key} label={label} error={issue(action.error, key)}>
+      {props => key === 'message'
+        ? <textarea {...props} name={key} required maxLength={length} rows={5} readOnly={action.pending}/>
+        : <input {...props} {...field} name={key} required maxLength={length} readOnly={action.pending} type={key === 'email' ? 'email' : 'text'}/>}
+    </Field>)}
+    <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Sending…' : 'Send enquiry'}</Action></div>
+  </form>;
+}
+
+export function EnquiryPage() {
+  return <Page title="Send an enquiry" intro="Tell us what you’d like to explore with RUHMAYA." narrow>
+    <div className="rm-panel"><EnquiryForm/></div>
+  </Page>;
+}
+
+type QuestionBase = { id: string; label: string; required: boolean };
+type Question = QuestionBase & ({ type: 'text'; maxLength: number } | { type: 'choice'; options: string[] } | { type: 'boolean' });
+type IntakeForm = { serviceId: string; version: string; consent: string; questions: Question[] };
+type Answers = Record<string, string | boolean>;
+const hasAnswer = (answers: Answers, id: string) => Object.hasOwn(answers, id);
+
+function compatibleAnswers(form: IntakeForm, answers: Answers) {
+  return Object.fromEntries(form.questions.flatMap(question => {
+    if (!hasAnswer(answers, question.id)) return [];
+    const value = answers[question.id];
+    const valid = question.type === 'boolean' ? typeof value === 'boolean'
+      : typeof value === 'string' && (question.type === 'choice' ? question.options.includes(value) : value.length <= question.maxLength);
+    return valid ? [[question.id, value]] : [];
+  }));
+}
+
+export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true }: {
+  serviceId: string;
+  onAccepted?: (receipt: { serviceId: string; intakeId: string; receiptToken?: string }) => void;
+  schedulingEligible?: boolean;
+}) {
+  const { client } = useSessions();
+  const receipts = useIntakeReceipts();
+  const navigation = useNavigation();
+  const [revision, refresh] = useState(0);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [consentVersion, setConsentVersion] = useState<string>();
+  const [receipt, setReceipt] = useState(() => onAccepted ? undefined : receipts.get(serviceId));
+  const action = useFormAction();
+  const form = useResource(signal => receipt ? Promise.resolve(undefined)
+    : api<IntakeForm>('/api/public/intake/' + encodeURIComponent(serviceId), { signal }), serviceId + ':' + !!receipt, revision);
+  if (receipt) {
+    const booking = paths.book(serviceId);
+    return <div className="rm-stack">
+      <Notice tone="success"><strong>Intake received</strong><p>Reference {receipt.intakeId}</p></Notice>
+      {onAccepted ? null : schedulingEligible && navigation.available(booking)
+        ? <div className="rm-actions"><ActionLink href={booking}>Continue to booking</ActionLink></div>
+        : <p className="rm-muted">Online booking is currently unavailable.</p>}
+    </div>;
+  }
+  if (form.loading) return <Notice>Loading intake form…</Notice>;
+  if (!form.data) return <><RequestError error={form.error}/><div className="rm-actions">
+    <Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action>
+    <ActionLink href={paths.enquiry} tone="secondary">Send an enquiry</ActionLink>
+  </div></>;
+  const current = form.data;
+  const visibleAnswers = compatibleAnswers(current, answers);
+
+  function change(id: string, value?: string | boolean) {
+    setAnswers(previous => {
+      const next = { ...compatibleAnswers(current, previous) };
+      if (value === undefined) delete next[id];
+      else next[id] = value;
+      return next;
+    });
+  }
+
+  return <form className="rm-form" noValidate onSubmit={event => {
+    const submittedAnswers = Object.fromEntries(Object.entries(visibleAnswers).filter(([, value]) =>
+      typeof value === 'boolean' || value.trim() !== ''));
+    void action.perform(async signal => {
+      const result = await api<IntakeReceipt>('/api/public/intake', {
+        method: 'POST', signal, audience: client.status === 'ready' ? 'client' : undefined,
+        body: { serviceId, formVersion: current.version, consent: consentVersion === current.version, answers: submittedAnswers }
+      });
+      const accepted = { ...result, receiptToken: client.status === 'ready' ? undefined : result.receiptToken };
+      receipts.accept(accepted);
+      setReceipt(accepted);
+      onAccepted?.(accepted);
+      setAnswers({});
+      setConsentVersion(undefined);
+    }, { event, onError(error) {
+      if (!issue(error, 'formVersion')) return;
+      setAnswers(visibleAnswers);
+      setConsentVersion(undefined);
+      action.setError(undefined);
+      refresh(value => value + 1);
+    } });
+  }}>
+    {revision > 0 && <Notice>The form has been updated or reloaded. Review the questions and confirm consent again.</Notice>}
+    <RequestError error={action.error}/>
+    {current.questions.map(question => <Field key={question.id} label={question.label}
+      hint={question.required ? undefined : 'Optional'} error={issue(action.error, 'answers.' + question.id)}>
+      {props => question.type === 'text'
+        ? <textarea {...props} rows={3} required={question.required} maxLength={question.maxLength} readOnly={action.pending}
+          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
+          onChange={event => change(question.id, event.target.value)}/>
+        : <select {...props} required={question.required} disabled={action.pending}
+          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
+          onChange={event => change(question.id, event.target.value === '' ? undefined
+            : question.type === 'boolean' ? event.target.value === 'true' : event.target.value)}>
+          <option value="">Choose an answer</option>
+          {question.type === 'boolean' ? <><option value="true">Yes</option><option value="false">No</option></>
+            : question.options.map(option => <option key={option}>{option}</option>)}
+        </select>}
+    </Field>)}
+    <Field label={current.consent} error={issue(action.error, 'consent')}>
+      {props => <input {...props} type="checkbox" required disabled={action.pending} checked={consentVersion === current.version}
+        onChange={event => setConsentVersion(event.target.checked ? current.version : undefined)}/>}
+    </Field>
+    <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Submitting…' : 'Submit intake'}</Action></div>
+  </form>;
+}
+
+export function IntakePage({ params }: PageProps) {
+  const serviceId = params.serviceId;
+  const service = useResource(signal => api<Service>('/api/public/services/' + encodeURIComponent(serviceId), { signal }), serviceId);
+  const access = useResource(signal => api<ClientAccess | null>('/api/public/client-access', { signal }), 'client-access');
+  const { client, restoreClient } = useSessions();
+  const signIn = access.data && clientSignIn(access.data, paths.intake(serviceId));
+  const checkingClient = !!access.data && client.status === 'loading';
+  const clientError = access.data && client.status === 'error' ? client.error : undefined;
+  const ready = !access.loading && !access.error && !checkingClient && !clientError &&
+    (!access.data?.signInBeforeIntake || client.status === 'ready');
+  return <Page title={service.data ? service.data.name + ' intake' : 'Client intake'} back={{ href: paths.services, label: 'Services' }} narrow>
+    <div className="rm-panel">
+      {service.loading || access.loading ? <Notice>Loading service…</Notice>
+        : service.error || access.error ? <RequestError error={service.error ?? access.error}/>
+          : ready ? <IntakeFields key={serviceId + ':' + (client.status === 'ready' ? client.account.id : 'visitor')} serviceId={serviceId}
+            schedulingEligible={service.data?.schedulingEligible}/>
+            : checkingClient ? <Notice>Checking your session…</Notice>
+              : clientError ? <><RequestError error={clientError}/><Action tone="secondary" onClick={() => void restoreClient()}>Try again</Action></>
+                : signIn ? <div className="rm-stack"><p>Sign in before filling out this form so your intake is available when you book.</p>
+                  <div className="rm-actions"><ActionLink href={signIn}>Sign in to continue</ActionLink></div></div>
+                  : <Notice>Client sign-in is unavailable.</Notice>}
+    </div>
+  </Page>;
+}
+
+export function ServiceCatalogue() {
+  const navigation = useNavigation();
+  const [revision, refresh] = useState(0);
+  const result = useResource(async signal => {
+    const services = await api<Service[]>('/api/public/services', { signal });
+    return Promise.all(services.map(async service => {
+      const intake = service.intakeRequired === true && await api<IntakeForm>('/api/public/intake/' + encodeURIComponent(service.id), { signal })
+        .then(() => true, error => { signal.throwIfAborted(); if (error instanceof ApiError && [404, 503].includes(error.status)) return false; throw error; });
+      return { ...service, intake };
+    }));
+  }, 'services', revision);
+  if (result.loading) return <Notice>Loading services…</Notice>;
+  if (!result.data) return <><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></>;
+  if (!result.data.length) return <Notice>There are no services available.</Notice>;
+  return <div className="rm-service-grid">{result.data.map(service => {
+    const booking = paths.book(service.id);
+    const bookable = service.schedulingEligible && navigation.available(booking);
+    const duration = [service.sessionCount && service.sessionCount + (service.sessionCount === 1 ? ' session' : ' sessions'),
+      service.durationMinutes && service.durationMinutes + ' minutes', service.programmeWeeks && service.programmeWeeks + ' weeks'].filter(Boolean).join(' · ');
+    return <Panel key={service.id} title={service.name}>
+      <div className="rm-service-price">{money(service.amountMinor)}{service.priceBasis && <span> / {service.priceBasis}</span>}</div>
+      {duration && <p className="rm-muted">{duration}</p>}
+      {service.description && <p>{service.description}</p>}
+      {!service.schedulingEligible && <p className="rm-muted">Booking terms are pending.</p>}
+      <div className="rm-actions">
+        {bookable && <ActionLink href={booking}>View booking times</ActionLink>}
+        {service.intake && <ActionLink href={paths.intake(service.id)} tone="secondary">Start intake</ActionLink>}
+        {!bookable && !service.intake && <ActionLink href={paths.enquiry} tone="secondary">Enquire</ActionLink>}
+      </div>
+    </Panel>;
+  })}</div>;
+}
+
+export function ServicesPage() {
+  return <Page title="Services"><ServiceCatalogue/></Page>;
+}

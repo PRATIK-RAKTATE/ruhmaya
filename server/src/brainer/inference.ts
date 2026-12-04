@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { context, trace } from '@opentelemetry/api';
 import { BrainerError, capabilities, errorOf, inputs, requestContext, tiers } from './contracts.js';
-import type { Capability, Input, Model, Result, Route, StreamOutputs, StreamingCapability, Tier, Usage } from './contracts.js';
+import type { Capability, Input, Model, OperationContext, Result, Route, StreamOutputs, StreamingCapability, Tier, Usage } from './contracts.js';
 import { countRate, endAttempt, finishRequest, reconcileAttempt, reserveAttempt } from './accounting.js';
 import { attemptCount, attemptLatency, logger, requestCount, requestLatency, spanError, startAttemptSpan, startInferenceSpan, timeToFirstToken } from './observe.js';
 import { maxCaptureBytes, requestCapture, responseCapture } from './payload.js';
@@ -13,6 +13,7 @@ import { CaptureStorage } from './storage.js';
 
 export interface InferenceRequest<C extends Capability> {
   requestId: string;
+  operation?: OperationContext;
   input: Input<C>;
   signal?: AbortSignal;
 }
@@ -62,7 +63,7 @@ export class InferenceEngine {
   ) {}
 
   private async start<C extends Capability>(capability: C, tier: Tier, raw: InferenceRequest<C>, modelOverride?: string) {
-    const { requestId } = requestContext.parse({ requestId: raw?.requestId });
+    const { requestId, operation } = requestContext.parse({ requestId: raw?.requestId, operation: raw?.operation });
     const id = scopedKey(requestId);
     return this.repository.transaction(async store => {
       const version = await activeVersion(store);
@@ -71,7 +72,7 @@ export class InferenceEngine {
       const route = version.value.routes[capability]?.[tier];
       const leaseUntil = startedAt + (route?.deadlineMs ?? 1000) + 120_000;
       const request: RequestRecord = {
-        _id: id, requestId, capability, tier,
+        _id: id, requestId, capability, tier, ...(operation && { operation }),
         configVersion: version._id, startedAt, leaseUntil, status: 'running', usage: {}, retries: 0, attempts: []
       };
       let failure: BrainerError | undefined;
@@ -115,18 +116,21 @@ export class InferenceEngine {
           if (count >= route.concurrency) throw new BrainerError('BUSY', true);
           this.active.set(routeKey, count + 1);
           acquired = true;
-          const requestPayload = requestCapture(input as Record<string, unknown>, policy) as Record<string, unknown>;
-          if (Object.keys(requestPayload).length) {
-            await this.storage.capture(persisted.request, 'request', requestPayload, policy);
-          }
-          try { this.storage.assertReady(policy); }
-          catch {
-            await this.storage.capture(persisted.request, 'response', undefined, policy, true);
+          const capture = persisted.request.operation?.capture !== 'metadata';
+          if (capture) {
+            const requestPayload = requestCapture(input as Record<string, unknown>, policy) as Record<string, unknown>;
+            if (Object.keys(requestPayload).length) {
+              await this.storage.capture(persisted.request, 'request', requestPayload, policy);
+            }
+            try { this.storage.assertReady(policy); }
+            catch {
+              await this.storage.capture(persisted.request, 'response', undefined, policy, true);
+            }
           }
           signal.throwIfAborted();
           try {
             result = await this.route(capability, input, persisted.request, persisted.monthlyBudgetUsd, route, signal, emit && (async (chunk, chunkSignal) => {
-              const selected = responseCapture(chunk, policy);
+              const selected = capture ? responseCapture(chunk, policy) : undefined;
               if (selected !== undefined && !overflow) {
                 captureBytes += Buffer.byteLength(JSON.stringify(selected)) + 1;
                 overflow = captureBytes > maxCaptureBytes - 2;
@@ -141,10 +145,12 @@ export class InferenceEngine {
             }
             throw error;
           }
-          const responsePayload = emit
-            ? (capturedChunks.length ? capturedChunks : undefined)
-            : responseCapture(result?.output, policy);
-          await this.storage.capture(persisted.request, 'response', responsePayload, policy, overflow);
+          if (capture) {
+            const responsePayload = emit
+              ? (capturedChunks.length ? capturedChunks : undefined)
+              : responseCapture(result?.output, policy);
+            await this.storage.capture(persisted.request, 'response', responsePayload, policy, overflow);
+          }
           signal.throwIfAborted();
           return result;
         } catch (error) {
@@ -221,7 +227,7 @@ export class InferenceEngine {
         try { endCircuit = this.enterCircuit(capability + '/' + id); }
         catch (error) { last = errorOf(error); break; }
         let attempt: Attempt;
-        try { attempt = await reserveAttempt(this.repository, request._id, monthlyBudgetUsd, id, route.reserveUsd); }
+        try { attempt = await reserveAttempt(this.repository, request._id, monthlyBudgetUsd, id, route.reserveUsd, retry); }
         catch (error) { endCircuit(errorOf(error)); throw error; }
         const span = startAttemptSpan(capability, id);
         const perAttempt = timeout(route.timeoutMs, true);
@@ -235,8 +241,8 @@ export class InferenceEngine {
           await context.with(trace.setSpan(context.active(), span), async () => {
             if (!emit) {
               result = await this.provider.generate(call);
-              const { model, provider, generationId, usage } = result;
-              mergeMetadata(observed, { model, provider, generationId, usage });
+              const { model, provider, generationId, providerRequestId, usage } = result;
+              mergeMetadata(observed, { model, provider, generationId, providerRequestId, usage });
             } else {
               for await (const chunk of this.providerStream(call)) {
                 const content = 'audio' in chunk ? chunk.audio.length : 'images' in chunk ? chunk.images.length : chunk.text || chunk.toolCalls?.length;
@@ -261,6 +267,7 @@ export class InferenceEngine {
           span.end();
           await endAttempt(this.repository, request._id, {
             ...attempt, actualModel: observed.model, provider: observed.provider, generationId: observed.generationId,
+            providerRequestId: observed.providerRequestId,
             status: failed ? failed.code === 'CANCELLED' ? 'cancelled' : 'error' : 'success',
             usage: estimate(capability, model, observed), error: failed && metaError(failed), finishedAt: now, latencyMs: now - attempt.startedAt
           });

@@ -1,0 +1,110 @@
+/* Superlist header, button and typography layered over the Honter components */
+@font-face { font-family: "Haffer XH"; src: url("assets/fonts/Haffer-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Haffer XH"; src: url("assets/fonts/Haffer-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Haffer XH"; src: url("assets/fonts/Haffer-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/Inter-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/Inter-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/Inter-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+
+
+:root {
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-head: "Haffer XH", system-ui, sans-serif;
+  --head: var(--font-head);
+  --text: var(--font-body);
+  --bg: #fafafa;
+  --nav: #181824;
+  --coral: #f84f39;
+  --lavender: #8f89fa;
+  --h1: 700 60px/61px var(--font-head);   --h1-ls: -2.6px;
+  --h2: 600 44px/47.5px var(--font-head); --h2-ls: -1px;
+  --h6: 600 20px/26px var(--font-head);   --h6-ls: -.2px;
+  --lead: 400 18px/29.7px var(--font-body); --lead-ls: -.36px;
+}
+@media (max-width: 1199.98px) {
+  :root { --h1: 700 48px/49px var(--font-head); --h1-ls: -2px; --h2: 600 36px/39px var(--font-head); --h2-ls: -.8px; --h6: 600 18px/23.4px var(--font-head); }
+}
+@media (max-width: 809.98px) {
+  :root { --h1: 700 40px/41px var(--font-head); --h1-ls: -1.7px; --h2: 600 30px/32.4px var(--font-head); --h2-ls: -.7px; }
+}
+body { font-feature-settings: "blwf", "cv03", "cv04", "cv09", "cv11"; letter-spacing: -.2px; }
+.cta-title { font-weight: 700; letter-spacing: -.035em; line-height: 1.02; }
+.stat-value, .step-num { font-weight: 600; letter-spacing: -.03em; }
+.pill, .btn { font-family: var(--font-head); font-weight: 600; }
+
+/* ---------- Pill button ("Start for free") ---------- */
+.sl-btn { display: inline-flex; align-items: center; justify-content: center; padding: 14px 29px 15px; border-radius: 100px; color: #fff; font: 600 18px/21.6px var(--head); letter-spacing: -.18px; white-space: nowrap;
+  background: linear-gradient(0deg, #da0000, #ff5030);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, .1), 0 2px 4px rgba(0, 0, 0, .05), inset 0 .5px 0 rgba(255, 255, 255, .45);
+  transition: transform .45s cubic-bezier(.34, 1.56, .64, 1); }
+@supports (color: color(display-p3 1 1 1)) {
+  .sl-btn { background: linear-gradient(0deg, color(display-p3 .772358 .137098 .050813), color(display-p3 .97561 .379986 .256739)); }
+}
+.sl-btn:hover { transform: scale(1.05); }
+.sl-btn:active { transform: scale(.98); }
+.sl-btn-sm { padding: 10px 14px; font-size: 16px; line-height: 19.2px; letter-spacing: -.16px; }
+
+/* ---------- Header ---------- */
+.header { position: relative; max-width: 1200px; margin: 0 auto; z-index: 10; }
+.bar { display: flex; align-items: center; gap: 22px; height: 100px; padding: 0 50px; }
+.sl-logo { display: flex; align-items: center; gap: 10px; flex: none; }
+.sl-logo img { width: 28px; height: 28px; }
+.sl-logo svg { width: 96px; height: 22.9px; color: #2a2640; margin-top: 4px; }
+.links { flex: 1; display: flex; align-items: center; justify-content: center; gap: 12px; padding-top: 5px; }
+.item { position: relative; }
+.link { --hover: var(--coral); display: flex; align-items: flex-start; gap: 4px; padding: 0 10px; font: 600 16px/19.2px var(--head); letter-spacing: normal; color: var(--nav); transition: color .2s; }
+.link span { position: relative; padding-bottom: 3.5px; }
+.link span::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 1.5px; border-radius: 4px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .35s var(--ease); }
+.item:hover > .link, .item.open > .link, .link:hover { color: var(--hover); }
+.item:hover > .link span::after, .item.open > .link span::after, .link:hover span::after { transform: scaleX(1); }
+.has-drop > .link { padding-right: 2px; }
+.link svg { width: 18px; height: 18px; margin-top: 1px; }
+.violet > .link { --hover: #6a63d8; }
+.azure > .link { --hover: #2486e0; }
+.side { display: flex; align-items: center; gap: 20px; flex: none; }
+.side .link { padding: 5px 0 0; }
+
+.drop { position: absolute; left: 10px; top: 100%; padding-top: 4px; opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .25s, transform .35s var(--ease), visibility 0s .25s; }
+.item:hover > .drop, .item:focus-within > .drop { opacity: 1; visibility: visible; transform: none; transition: opacity .25s, transform .35s var(--ease); }
+.drop ul { position: relative; display: flex; flex-direction: column; gap: 1px; padding: 4px; min-width: 130px; background: #36344d; border-radius: 6px 16px 16px; box-shadow: 0 12px 24px rgba(24, 24, 36, .7), inset 0 0 0 1px rgba(210, 208, 253, .08); }
+.drop a { display: flex; align-items: center; gap: 10px; height: 40px; padding: 8px; border-radius: 12px; color: #fff; font: 600 16px/24px var(--head); letter-spacing: -.24px; white-space: nowrap; transition: background .2s; }
+.drop a:hover { background: rgba(255, 255, 255, .08); }
+.drop img { width: 20px; height: 20px; }
+.drop .mcp { width: 16px; height: 16px; fill: #f8f7ff; }
+.badge { margin-left: -2px; padding: 1px 6px; border-radius: 100px; background: var(--lavender); color: #26253b; font: 500 10px/15px var(--text); letter-spacing: normal; text-transform: uppercase; }
+.wide ul { min-width: 210px; }
+.mid ul { min-width: 140px; }
+.menu-btn { display: none; }
+
+@media (max-width: 1199.98px) {
+  .header { max-width: none; background: var(--bg); }
+  .bar { flex-wrap: wrap; justify-content: space-between; height: auto; min-height: 70px; padding: 3px 20px; gap: 0; }
+  .sl-logo { height: 64px; }
+  .menu-btn { display: block; position: relative; font: 600 16px/22.4px var(--head); letter-spacing: normal; color: var(--nav); padding: 5px 0 3.5px; }
+  .menu-btn::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 1.5px; border-radius: 4px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .35s var(--ease); }
+  .header.open .menu-btn { color: #2486e0; }
+  .header.open .menu-btn::after { transform: scaleX(1); }
+  .links, .side { display: none; flex: 0 0 100%; flex-direction: column; }
+  .header.open .links, .header.open .side { display: flex; }
+  .header.open { box-shadow: inset 0 -1px 0 rgba(24, 24, 37, .12); }
+  .links { gap: 20px; padding: 20px 0 0; }
+  .item { display: flex; flex-direction: column; align-items: center; }
+  .item > .link { font-size: 24px; line-height: 28.8px; gap: 8px; padding: 0 10px; }
+  .link svg { width: 28px; height: 28px; transition: transform .35s var(--ease); }
+  .item.open .link svg { transform: rotate(180deg); }
+  .drop, .item:hover > .drop, .item:focus-within > .drop { position: static; display: none; opacity: 1; visibility: visible; transform: none; padding-top: 12px; }
+  .item.open > .drop { display: block; }
+  .side { padding: 25px 0 26px; }
+  .side .link { display: none; }
+  .side .sl-btn { padding: 10px 16px; font-size: 24px; line-height: 28.8px; letter-spacing: -.24px; }
+}
+
+
+/* Glue */
+.header .bar .sl-logo svg { width: 105px; height: 22px; color: var(--ink); margin: 0; }
+.intro { padding-top: 72px; }
+.actions { gap: 16px; }
+.btn-secondary, .btn-inverse { padding: 17px 25px; border-radius: 100px; font-size: 18px; line-height: 15px; letter-spacing: -.18px; }
+.btn-label { line-height: 15px; }
+@media (max-width: 1199.98px) { .intro { padding-top: 64px; } }
+@media (max-width: 809.98px) { .intro { padding-top: 40px; } .actions .btn { padding: 17px 25px; border-radius: 100px; } }

@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,7 +9,7 @@ const guides = {
   'README.md': 'server/src/brainer/README.md',
   'INTEGRATION.md': 'server/src/brainer/INTEGRATION.md'
 };
-const sourceFiles = ['.env.example', '.gitignore', 'README.md', 'package.json', 'package-lock.json'];
+const sourceFiles = { ...guides, 'package.json': 'package.json', 'package-lock.json': 'package-lock.json' };
 const build = join(root, 'server/dist');
 const runtimeBuild = ['index.js', 'brainer/index.js', 'brainer/index.d.ts', 'brainer/embed.js', 'brainer/embed.d.ts', 'client/index.html'];
 const generated = new Set(['node_modules', 'dist', 'coverage', 'graphify-out']);
@@ -25,6 +25,7 @@ async function sourceEntry(path) {
 const args = process.argv.slice(2);
 const dropIn = args[0] === '--drop-in';
 const [destination, extra] = dropIn ? args.slice(1) : args;
+let createdTarget;
 try {
   if (!destination || extra || destination.startsWith('--')) {
     throw new Error('Provide a destination with npm run copy or npm run copy:drop-in');
@@ -41,7 +42,8 @@ try {
   }
   await mkdir(dirname(target), { recursive: true });
   await mkdir(target);
-  const files = dropIn ? { ...guides, '.gitignore': '.gitignore' } : Object.fromEntries(sourceFiles.map(file => [file, file]));
+  createdTarget = target;
+  const files = { ...(dropIn ? guides : sourceFiles), '.gitignore': '.gitignore' };
   for (const [file, location] of Object.entries(files)) {
     const source = join(root, location);
     if (!(await lstat(source)).isFile()) throw new Error('Expected a regular source file for ' + file);
@@ -77,5 +79,10 @@ try {
   console.log('Copied Brainer ' + (dropIn ? 'runtime' : 'source') + ' to ' + target);
 } catch (error) {
   console.error(error.code === 'EEXIST' ? 'The destination already exists. Choose a new folder.' : error.message);
+  if (createdTarget) {
+    await rm(createdTarget, { recursive: true, force: true }).catch(cleanupError => {
+      console.error('Could not remove the incomplete copy at ' + createdTarget + ': ' + cleanupError.message);
+    });
+  }
   process.exitCode = 1;
 }
