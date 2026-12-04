@@ -104,7 +104,7 @@ class MongoSession implements DataSession {
 
 export class MongoRepository extends MongoSession implements Repository {
   private constructor(private readonly client: MongoClient, private readonly database: Db) { super(database); }
-  static async connect(uri: string, database: string) {
+  static async connect(uri: string, database?: string) {
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000, socketTimeoutMS: 10_000, waitQueueTimeoutMS: 5000,
       ignoreUndefined: true, writeConcern: { w: 'majority' } });
     try {

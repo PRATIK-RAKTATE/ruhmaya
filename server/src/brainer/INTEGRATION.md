@@ -34,7 +34,7 @@ If the host's package lives at `other_project_root/package.json`, install with `
 
 ## Configure your host
 
-Use the copied `.env.example` to add the Brainer variables to the environment your server already loads. Set `BRAINER_MONGODB_URI`, `BRAINER_MONGODB_DATABASE`, and `BRAINER_OPENROUTER_API_KEY`. The r2store domain and local RSA key files are optional for payload capture and prompt templates. See the [service setup](README.md#connect-services) for details.
+Use the copied `.env.example` with the environment your server already loads. Brainer creates its `brainer_` collections in the application database selected by `MONGODB_URI` and `MONGODB_DATABASE`. If the URI names the application database, you can omit `MONGODB_DATABASE`. Set `BRAINER_OPENROUTER_API_KEY` for inference. For payload capture and prompt templates, configure the optional Brainer R2 domain and encryption settings. It can point to the same private bucket as application files. See the [service setup](README.md#connect-services).
 
 ## Import the SDK
 

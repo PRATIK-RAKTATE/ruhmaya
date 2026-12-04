@@ -14,8 +14,9 @@ import { Management } from '../src/brainer/management.js';
 import { loadWrappingKeys, localKeys, PayloadVault, payloadPrefix, promptPrefix } from '../src/brainer/payload.js';
 import { OpenRouter } from '../src/brainer/provider.js';
 import type { InferenceProvider, ProviderCall } from '../src/brainer/provider.js';
-import { activeVersion, collectionName, MemoryRepository, MongoRepository } from '../src/brainer/repository.js';
+import { activeVersion, collectionName, MemoryRepository } from '../src/brainer/repository.js';
 import type { Repository } from '../src/brainer/repository.js';
+import { buildRuntime } from '../src/brainer/runtime.js';
 import { scopedKey } from '../src/brainer/security.js';
 import { CaptureStorage } from '../src/brainer/storage.js';
 
@@ -463,22 +464,29 @@ test('prefixes all MongoDB collections with brainer_ and R2 folders with r2store
 });
 
 test('reserves budgets and versions atomically in the in-memory adapter', async () => exerciseTransactions(new MemoryRepository()));
-test('reserves budgets and versions atomically in a MongoDB replica set', { skip: !process.env.BRAINER_TEST_MONGODB_URI }, async () => {
+test('uses the application database and reserves budgets and versions atomically in a MongoDB replica set', { skip: !process.env.BRAINER_TEST_MONGODB_URI }, async () => {
   const { MongoClient } = await import('mongodb');
   const uri = process.env.BRAINER_TEST_MONGODB_URI!;
   const name = 'brainer_test_' + randomUUID().replace(/-/g, '');
   const client = await new MongoClient(uri).connect();
   try {
     const db = client.db(name);
-    const collections = ['requests', 'payloads'];
-    await Promise.all(collections.map(collection => db.collection(collection).createIndex({ deleteAt: 1 }, { expireAfterSeconds: 0 })));
-    const repository = await MongoRepository.connect(uri, name);
+    const collections = (['requests', 'payloads'] as const).map(collectionName);
+    await Promise.all(['requests', ...collections].map(collection => db.collection(collection).createIndex({ deleteAt: 1 }, { expireAfterSeconds: 0 })));
+    const { repository } = await buildRuntime({
+      MONGODB_URI: uri,
+      MONGODB_DATABASE: name,
+      BRAINER_MONGODB_URI: 'mongodb://legacy-brainer.invalid',
+      BRAINER_MONGODB_DATABASE: 'legacy_brainer'
+    });
     try {
       for (const collection of collections) {
         const indexes = await db.collection(collection).listIndexes().toArray();
         assert(indexes.every(index => index.name !== 'deleteAt_1'));
       }
-      const rates = await db.collection('rates').listIndexes().toArray();
+      const application = await db.collection('requests').listIndexes().toArray();
+      assert(application.some(index => index.name === 'deleteAt_1' && index.expireAfterSeconds === 0));
+      const rates = await db.collection(collectionName('rates')).listIndexes().toArray();
       assert(rates.some(index => index.name === 'deleteAt_1' && index.expireAfterSeconds === 0));
       await exerciseTransactions(repository);
     } finally {

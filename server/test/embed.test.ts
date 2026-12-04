@@ -73,10 +73,13 @@ test('mounts management under a host route and shares its inference runtime with
   assert.equal(loggedChat.tier, 'medium');
 });
 
-test('namespaced service settings keep unrelated host credentials out of Brainer', async () => {
+test('requires the application MongoDB URI when the application database is set', async () => {
   await assert.rejects(createBrainer({
-    BRAINER_MONGODB_DATABASE: 'brainer', MONGODB_URI: 'mongodb://host-project'
-  }), /Set BRAINER_MONGODB_URI/);
+    MONGODB_DATABASE: 'application', BRAINER_MONGODB_URI: 'mongodb://legacy-brainer'
+  }), /Set MONGODB_URI/);
+});
+
+test('namespaced R2 settings keep unrelated host credentials out of Brainer', async () => {
   await assert.rejects(createBrainer({
     BRAINER_R2_BUCKET: 'brainer', CLOUDFLARE_ACCOUNT_ID: 'host-account', R2_ACCESS_KEY_ID: 'host-key', R2_SECRET_ACCESS_KEY: 'host-secret'
   }), /Set all four R2 settings together/);

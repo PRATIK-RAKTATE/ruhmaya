@@ -13,11 +13,11 @@ export async function buildRuntime(env: NodeJS.ProcessEnv, management = false) {
   if (env.BRAINER_MODE && !['memory', 'production'].includes(env.BRAINER_MODE)) throw new Error('Invalid BRAINER_MODE');
   if (memory && env.NODE_ENV === 'production') throw new Error('Memory mode is for local development');
   const objects = memory ? new MemoryObjects() : createBrainerObjectStore(env);
-  const namespacedMongo = env.BRAINER_MONGODB_URI !== undefined || env.BRAINER_MONGODB_DATABASE !== undefined;
-  const mongoUri = namespacedMongo ? env.BRAINER_MONGODB_URI : env.MONGODB_URI;
-  const database = (namespacedMongo ? env.BRAINER_MONGODB_DATABASE : env.MONGODB_DATABASE) || 'brainer';
+  const usesApplicationMongo = Boolean(env.MONGODB_URI || env.MONGODB_DATABASE);
+  const mongoUri = usesApplicationMongo ? env.MONGODB_URI : env.BRAINER_MONGODB_URI;
+  const database = usesApplicationMongo ? env.MONGODB_DATABASE || undefined : env.BRAINER_MONGODB_DATABASE || 'brainer';
   const openRouterKey = env.BRAINER_OPENROUTER_API_KEY ?? env.OPENROUTER_API_KEY ?? '';
-  if (!memory && !mongoUri) throw new Error('Set BRAINER_MONGODB_URI or select BRAINER_MODE=memory for local development');
+  if (!memory && !mongoUri) throw new Error('Set MONGODB_URI for the application database or select BRAINER_MODE=memory for local development');
   const repository = memory ? new MemoryRepository() : await MongoRepository.connect(mongoUri!, database);
   try {
     const provider = memory ? new DemoProvider() : new OpenRouter(openRouterKey);
