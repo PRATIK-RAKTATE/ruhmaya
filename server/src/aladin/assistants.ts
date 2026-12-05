@@ -67,6 +67,7 @@ export class Assistants {
     const appointments = clientContext.parse({ clientId: context.clientId, appointments: batch }).appointments
       .map(({ clientId: _clientId, ...appointment }) => appointment);
     if (!appointments.length) return { appointments };
+    if (topic === 'appointments') return { appointments, nextCursor };
     const { result, inferenceId } = await this.model.decide({
       feature: 'client-agent', operationId: randomUUID(), clientId: caller.id, promptVersion: 'client-selection-v1',
       outputFormat: 'client_session_selection', schema: selection,
