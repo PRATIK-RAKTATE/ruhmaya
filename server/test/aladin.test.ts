@@ -212,6 +212,25 @@ test('client agent filters model input and returns four current appointments to 
   assert.deepEqual(await repository.find('payloads'), []);
 });
 
+test('appointments returns only the client’s appointments when Decisions Medium has no model route', async t => {
+  const { options, stores, provider } = await fixture();
+  const repository = new MemoryRepository();
+  const inference = new InferenceEngine(repository, provider, new CaptureStorage(repository));
+  const { router } = createAladinServices({
+    ...options, brainer: inferenceMethods(async () => inference),
+    inferencePolicy: () => ({ tier: 'medium', capture: 'metadata' })
+  }, stores);
+  const call = await mount(t, router);
+
+  const response = await call('/client', { topic: 'appointments' }, 'client');
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.appointments.map((row: { sessionId: string }) => row.sessionId),
+    ['session-1', 'session-2', 'session-3', 'session-4']);
+  assert.equal(body.inferenceId, undefined);
+  assert.deepEqual(await repository.find('requests'), []);
+});
+
 test('staff context and drafts require assignment and scheduling returns the owning service outcome', async t => {
   const { router, provider, state } = await fixture();
   const call = await mount(t, router);

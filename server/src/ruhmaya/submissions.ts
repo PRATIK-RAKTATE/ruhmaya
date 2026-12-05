@@ -4,6 +4,8 @@ import { logger } from '../brainer/observe.js';
 import { digest, sameDigest } from '../brainer/security.js';
 import { actorOf } from './access.js';
 import type { Access, Principal } from './access.js';
+import { validateEnquiryText } from './enquiry-validation.js';
+import type { EnquiryTextField } from './enquiry-validation.js';
 import { email, forbidden, id, missing, text, unavailable } from './http.js';
 import { recent, ttl } from './records.js';
 import type { RecordBase, RecordTable, Records } from './records.js';
@@ -63,7 +65,15 @@ interface Submission extends RecordBase {
   kind: SubmissionKind;
   delivery: { state: DeliveryState; code?: string };
 }
-const enquiryInput = z.strictObject({ name: text(200), email, areaOfInterest: text(200), message: text(5000) });
+const enquiryText = (field: EnquiryTextField) => z.transform((input, ctx) => {
+  const result = validateEnquiryText(field, input);
+  if (result.value !== undefined) return result.value;
+  ctx.addIssue({ code: 'custom', message: result.message });
+  return z.NEVER;
+});
+const enquiryInput = z.strictObject({
+  name: enquiryText('name'), email, areaOfInterest: enquiryText('areaOfInterest'), message: text(5000)
+});
 type Enquiry = Submission & z.infer<typeof enquiryInput>;
 type Answer = string | boolean;
 interface Intake extends Submission {
