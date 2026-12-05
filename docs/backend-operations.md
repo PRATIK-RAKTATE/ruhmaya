@@ -1,8 +1,23 @@
 # RUHMAYA backend operations
 
+## Local setup
+
+Use Node.js 22.12 or newer and run these commands from the repository root. The root lockfile installs the React/Vite frontend, the Express backend, and the R2 Store workspace.
+
+```bash
+npm ci
+test -e .env || cp .env.example .env
+npm run build
+npm start
+```
+
+Open `http://127.0.0.1:3000/`. Readiness is at `/healthz`. The example sets `BRAINER_MODE=memory`, which uses simulated models and resets application data at restart. For frontend development, run `npm run dev` and `npm run dev:client` in separate terminals and open the URL Vite prints.
+
+To test persistence, set `BRAINER_MODE=production`, `MONGODB_URI`, and, if the database is unnamed in the URI, `MONGODB_DATABASE`. Use a disposable MongoDB replica set for local verification. Production uses HTTPS and a MongoDB replica set or sharded cluster. Set `RUHMAYA_ORIGIN` to the external origin when the application runs behind a proxy.
+
 ## Staff sign-in and service settings
 
-Run `npm run dev -w server` for local development or build with `npm run build` and start with `npm start -w server`. The local host defaults to `http://127.0.0.1:3000`. Production uses HTTPS, a MongoDB replica set or sharded cluster, and the external origin in `RUHMAYA_ORIGIN` when the application runs behind a proxy.
+For local staff and Brainer access, provision an owner account in the root `.env` and sign in at `/staff/sign-in`.
 
 Provision each staff member with a stable ID, unique username, and role in the deployment secret `RUHMAYA_STAFF_ACCOUNTS`. Store a generated `scrypt:<salt>:<hash>` password hash in each account's `passwordHash` field. To generate a hash without entering a password in shell history, run the following from the repository root and type the password at the prompt.
 
