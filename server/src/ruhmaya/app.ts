@@ -12,6 +12,8 @@ import { bookingConfirmationSource, bookingFollowUpEmail, bookingSessionAccess, 
 import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
+import { loadMeetConfig } from '../meet/config.js';
+import { createMeetPresenceFeature } from '../meet/routes.js';
 import { Catalogue, serviceId } from './catalogue.js';
 import { Chat } from './chat.js';
 import { UserContext } from './history.js';
@@ -80,6 +82,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const env = options.env ?? process.env;
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
+  const meet = loadMeetConfig(env);
   const secure = env.BRAINER_MODE !== 'memory';
   const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
   const clientBrowser = options.clients?.browser;
@@ -134,6 +137,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
     });
     if (booking) features.push(booking.feature);
+    if (meet) features.push(createMeetPresenceFeature(services, meet, booking?.booking));
     if (options.aladin) {
       const checks = {
         'context:read': 'history:read', 'follow-up:draft': 'history:read', 'booking:change': 'booking:change',

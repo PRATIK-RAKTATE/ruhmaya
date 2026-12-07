@@ -61,6 +61,22 @@ If a paid appointment's meeting link is missing, open the staff purchase respons
 
 Aladin reads permission-filtered `UserContext.read` and resolves the live staff assignment before acting on a session. Each feature supplies its source projection by `clientId` and `sessionId` through `RuhmayaFeature.history`. Payment, booking and summary changes appear from their owners on the next history read. Keep staff-only fields inside the source and explicitly approve client-visible summaries or follow-ups. For delegated operations, construct a trusted `Principal` from the verified actor with exact action and target grants. Public requests supply no principals or grants. Reflection Room entries have no submission endpoint and are excluded from the catalogue, intake, history, and assistant contracts.
 
+## Google Meet participant presence
+
+Set `RUHMAYA_MEET_CLIENT_ID`, `RUHMAYA_MEET_CLIENT_SECRET`, and `RUHMAYA_MEET_REFRESH_TOKEN` in the server's local `.env` or deployment secrets. Use a refresh token issued to that OAuth client by the meeting organizer with the `https://www.googleapis.com/auth/meetings.space.readonly` scope. RUHMAYA obtains and caches the access token in memory, refreshes it before expiry, and retries one rejected access token. An OAuth error can mean the organizer needs to authorize again.
+
+For a local test, set `BRAINER_MODE=memory`, provision an owner account as described above, and set these three variables to your manual test values:
+
+- `RUHMAYA_MEET_TEST_LINK` takes the manually created `https://meet.google.com/...` join link.
+- `RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID` takes the test client's verified `signedinUser.user` from the Meet API, in `users/...` format.
+- `RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID` takes the assigned test instructor's distinct verified Google user ID in the same format.
+
+Run `npm run dev` from the repository root. With an owner session cookie from `POST /api/staff/session`, request `GET /api/owner/meet/test/presence`. The route is available independently of Booking. Repeat the request as the client and instructor join, as either leaves, and after they rejoin. The `bothConnected` value should go from `false` to `true` to `false` to `true`. The reconnecting role's `reconnections` should increment. Leaving from one device while connected on another keeps the role present.
+
+For booked appointments, configure `RUHMAYA_MEET_GOOGLE_USER_IDS` as a JSON object with `clients` keyed by RUHMAYA client UUID and `instructors` keyed by RUHMAYA staff ID. The values are the verified Google `users/...` IDs. An owner or the client's currently assigned instructor can call `GET /api/owner/meet/sessions/{sessionId}/presence` when the appointment has a ready Meet link. RUHMAYA resolves the link and both identities on the server. A missing mapping or a meeting that is still being provisioned returns 409.
+
+Both routes read the active conference on request. Each role returns `not_joined`, `present`, or `left` with the timestamps of its latest continuous connection and the number of reconnects in that conference. When there is no active conference, both roles are null and `bothConnected` is false. If Google returns an error, the API returns an error response instead of an attendance result. Call the endpoint again to refresh the snapshot.
+
 ## Verification and release
 
 Run `npm run check -w server` and `npm test -w server`. Set `RUHMAYA_TEST_MONGODB_URI` and `BRAINER_TEST_MONGODB_URI` to a disposable replica set to include MongoDB-backed tests. Set `RUHMAYA_BOOKING_TEST_MONGO` to run Booking’s replica-set tests for slot contention and competing intake receipt claims.
