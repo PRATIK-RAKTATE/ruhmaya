@@ -14,6 +14,8 @@ import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
 import { loadMeetConfig } from '../meet/config.js';
 import { createMeetPresenceFeature } from '../meet/routes.js';
+import { createManualRecordingConsentFeature, createRecordingConsentFeature } from '../recording-consent/routes.js';
+import { RecordingConsentStore } from '../recording-consent/store.js';
 import { Catalogue, serviceId } from './catalogue.js';
 import { Chat } from './chat.js';
 import { UserContext } from './history.js';
@@ -137,7 +139,14 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
     });
     if (booking) features.push(booking.feature);
-    if (meet) features.push(createMeetPresenceFeature(services, meet, booking?.booking));
+    const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking);
+    if (meetPresence) features.push(meetPresence);
+    if (env.NODE_ENV === 'development' && env.BRAINER_MODE === 'memory' && meetPresence?.readManualRecordingRoster) {
+      features.push(createManualRecordingConsentFeature(services, meetPresence.readManualRecordingRoster));
+    }
+    if (booking) {
+      features.push(createRecordingConsentFeature(services, booking.booking, new RecordingConsentStore(records), meetPresence?.readRecordingRoster));
+    }
     if (options.aladin) {
       const checks = {
         'context:read': 'history:read', 'follow-up:draft': 'history:read', 'booking:change': 'booking:change',

@@ -6,15 +6,17 @@ import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
 import { forbidden, missing, Problem, uuid } from '../ruhmaya/http.js';
 import type { MeetConfig } from './config.js';
 import { createGoogleMeet } from './google-meet.js';
+import type { ExpectedParticipants, RecordingRoster } from './google-meet.js';
 import { meetingPresence } from './presence.js';
 
 type BookingReader = Pick<Booking<Principal | undefined>, 'meeting'>;
+export type ReadRecordingRoster = (principal: Principal, sessionId: string) => Promise<RecordingRoster>;
 
 export function createMeetPresenceFeature(
   host: Pick<FeatureServices, 'access' | 'principal'>,
   config: MeetConfig,
   booking?: BookingReader
-): RuhmayaFeature {
+): RuhmayaFeature & { readRecordingRoster?: ReadRecordingRoster; readManualRecordingRoster?: () => Promise<RecordingRoster> } {
   const google = createGoogleMeet(config.credentials);
   const router = Router();
   const { manual, identities } = config;
@@ -25,6 +27,7 @@ export function createMeetPresenceFeature(
     });
   }
 
+  let readRecordingRoster: ReadRecordingRoster | undefined;
   if (booking) {
     const readTarget = async (principal: Principal, sessionId: string) => {
       let meeting;
@@ -47,17 +50,24 @@ export function createMeetPresenceFeature(
       return { link: meeting.joinUrl, assignmentId: record.assignmentId, expected: { client, instructor } };
     };
 
-    router.get('/sessions/:sessionId/presence', async (req, res) => {
-      const principal = host.principal(req);
-      const sessionId = uuid.parse(req.params.sessionId);
+    const read = async <T>(principal: Principal, sessionId: string, lookup: (link: string, expected: ExpectedParticipants) => Promise<T>) => {
       const target = await readTarget(principal, sessionId);
-      const sessions = await google.participantSessions(target.link, target.expected);
+      const result = await lookup(target.link, target.expected);
       const current = await readTarget(principal, sessionId);
       if (target.link !== current.link || target.assignmentId !== current.assignmentId) {
         throw new Problem(409, 'MEET_SESSION_CHANGED', 'The meeting or instructor assignment changed. Check presence again.');
       }
+      return result;
+    };
+    readRecordingRoster = (principal, sessionId) => read(principal, sessionId, google.recordingRoster);
+    router.get('/sessions/:sessionId/presence', async (req, res) => {
+      const sessions = await read(host.principal(req), uuid.parse(req.params.sessionId), google.participantSessions);
       res.json(meetingPresence(sessions));
     });
   }
-  return { owner: { path: '/meet', router } };
+  return {
+    owner: { path: '/meet', router },
+    readRecordingRoster,
+    readManualRecordingRoster: manual && (() => google.recordingRoster(manual.link, manual.expected))
+  };
 }

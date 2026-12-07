@@ -77,6 +77,50 @@ For booked appointments, configure `RUHMAYA_MEET_GOOGLE_USER_IDS` as a JSON obje
 
 Both routes read the active conference on request. Each role returns `not_joined`, `present`, or `left` with the timestamps of its latest continuous connection and the number of reconnects in that conference. When there is no active conference, both roles are null and `bothConnected` is false. If Google returns an error, the API returns an error response instead of an attendance result. Call the endpoint again to refresh the snapshot.
 
+## Session recording consent
+
+For booked sessions, the client uses `GET /api/client/recording-consent/sessions/{sessionId}` and assigned staff use `GET /api/owner/recording-consent/sessions/{sessionId}`. The owner can also read the status. Use `PUT` on the same path with `{"consent":true}` to grant consent for a confirmed appointment or `{"consent":false}` to withdraw. Only the client and assigned instructor can write, each for their own role.
+
+MongoDB stores the latest decision for each role with `grantedAt` and `withdrawnAt` as Unix milliseconds. A decision applies to one booking session and its current instructor assignment. Both participants need to consent again after reassignment. Repeating the same decision preserves its timestamp.
+
+`canRecord` is true only when both current decisions are granted and the active Meet roster contains both verified Google accounts and nobody else. `hasUnexpectedParticipant` is true when a guest, anonymous user, or dial-in participant is connected. Multiple connections from either authorized Google account are allowed. Results are recalculated on each request, so eligibility can return after the guest leaves. `bothConnected` and `hasUnexpectedParticipant` are null when the roster is unavailable or the consent check skips it. Withdrawal is saved independently of Google availability.
+
+### Test consent with a manual Meet link
+
+Use the six Meet OAuth and manual test variables from the participant presence section and a configured RUHMAYA owner account. Start an isolated backend from the repository root. These command-line overrides leave the existing deployment settings in `.env` intact.
+
+```bash
+NODE_ENV=development BRAINER_MODE=memory RUHMAYA_DEPLOYMENT_MODULE= \
+  BRAINER_HOST=127.0.0.1 BRAINER_PORT=3001 RUHMAYA_ORIGIN=http://127.0.0.1:5174 npm run dev
+```
+
+In another terminal, start Vite on a matching port.
+
+```bash
+BRAINER_DEV_API_PORT=3001 npm run dev -w client -- --host 127.0.0.1 --port 5174 --strictPort
+```
+
+1. Open `http://127.0.0.1:5174/staff/sign-in` and sign in as owner. Run the following in the browser console on that origin.
+
+   ```js
+   async function meetConsent(role, consent) {
+     const base = '/api/owner/recording-consent/test';
+     const res = await fetch(role ? base + '/' + role : base, role ? {
+       method: 'PUT',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ consent })
+     } : {});
+     console.log(res.status, await res.json());
+   }
+   ```
+
+2. Run `await meetConsent()` to see two pending decisions. Run `await meetConsent('client', true)` and `await meetConsent('instructor', true)` to simulate separate grants. The endpoint uses a generated test session ID.
+3. Join the manual link with the two configured Google accounts and run `await meetConsent()`. Expect `bothConnected: true`, `hasUnexpectedParticipant: false`, and `canRecord: true`. Have either account leave, check for `canRecord: false`, and have them rejoin and check for `true`.
+4. Admit a third account or anonymous guest. Both expected people can still be connected, but `hasUnexpectedParticipant` becomes true and `canRecord` becomes false. After the guest leaves, check again for `canRecord: true`.
+5. Run `await meetConsent('client', false)` or `await meetConsent('instructor', false)`. The selected role becomes withdrawn and `canRecord` becomes false. Grant again to repeat the checks.
+
+The test endpoints are mounted only with `NODE_ENV=development`, `BRAINER_MODE=memory`, and a configured manual Meet. Decisions are shared by the owners of that local test instance and reset when it restarts.
+
 ## Verification and release
 
 Run `npm run check -w server` and `npm test -w server`. Set `RUHMAYA_TEST_MONGODB_URI` and `BRAINER_TEST_MONGODB_URI` to a disposable replica set to include MongoDB-backed tests. Set `RUHMAYA_BOOKING_TEST_MONGO` to run Booking’s replica-set tests for slot contention and competing intake receipt claims.

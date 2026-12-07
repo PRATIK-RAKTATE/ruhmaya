@@ -24,6 +24,7 @@ const tokenResponse = z.object({
 export type MeetCredentials = { clientId: string; clientSecret: string; refreshToken: string };
 export type ParticipantSession = z.infer<typeof session>;
 export type ExpectedParticipants = { client: string; instructor: string };
+export type RecordingRoster = { bothConnected: boolean; hasUnexpectedParticipant: boolean };
 
 type Token = { value: string; expiresAt: number };
 const api = 'https://meet.googleapis.com/v2/';
@@ -115,14 +116,16 @@ export function createGoogleMeet(credentials: MeetCredentials, transport = fetch
   }
 
   async function list<T>(
-    path: string, schema: z.ZodType<{ items?: T[]; nextPageToken?: string }>, signal: AbortSignal
+    path: string, schema: z.ZodType<{ items?: T[]; nextPageToken?: string }>, signal: AbortSignal, filter?: string
   ) {
     const items: T[] = [];
     const seen = new Set<string>();
+    const query = new URLSearchParams();
+    if (filter) query.set('filter', filter);
     let pageToken: string | undefined;
     do {
-      const query = pageToken ? '?' + new URLSearchParams({ pageToken }) : '';
-      const page = await get(path + query, schema, signal);
+      if (pageToken) query.set('pageToken', pageToken);
+      const page = await get(path + (query.size ? '?' + query : ''), schema, signal);
       items.push(...(page.items ?? []));
       pageToken = page.nextPageToken;
       if (pageToken && seen.has(pageToken)) throw providerError();
@@ -131,13 +134,17 @@ export function createGoogleMeet(credentials: MeetCredentials, transport = fetch
     return items;
   }
 
+  async function activeConference(link: string, signal: AbortSignal) {
+    const code = meetingCode(link);
+    if (!code) throw new Problem(409, 'MEET_LINK_INVALID', 'This session needs a valid Google Meet link.');
+    const meeting = await get('spaces/' + code, space, signal, true);
+    return meeting.activeConference?.conferenceRecord;
+  }
+
   return {
     async participantSessions(link: string, expected: ExpectedParticipants) {
-      const code = meetingCode(link);
-      if (!code) throw new Problem(409, 'MEET_LINK_INVALID', 'This session needs a valid Google Meet link.');
       const signal = AbortSignal.timeout(timeoutMs);
-      const meeting = await get('spaces/' + code, space, signal, true);
-      const conference = meeting.activeConference?.conferenceRecord;
+      const conference = await activeConference(link, signal);
       if (!conference) return;
 
       const participants = await list(conference + '/participants', participantPage, signal);
@@ -151,6 +158,23 @@ export function createGoogleMeet(credentials: MeetCredentials, transport = fetch
       }
       const [client, instructor] = await Promise.all([sessions(expected.client), sessions(expected.instructor)]);
       return { client, instructor };
+    },
+
+    async recordingRoster(link: string, expected: ExpectedParticipants): Promise<RecordingRoster> {
+      const signal = AbortSignal.timeout(timeoutMs);
+      const conference = await activeConference(link, signal);
+      if (!conference) return { bothConnected: false, hasUnexpectedParticipant: false };
+
+      const path = conference + '/participants';
+      const participants = await list(path, participantPage, signal, 'latest_end_time IS NULL');
+      const users = new Set(participants.map(value => {
+        if (!value.name.startsWith(path + '/')) throw providerError();
+        return value.signedinUser?.user;
+      }));
+      return {
+        bothConnected: users.has(expected.client) && users.has(expected.instructor),
+        hasUnexpectedParticipant: [...users].some(user => user !== expected.client && user !== expected.instructor)
+      };
     }
   };
 }

@@ -6,10 +6,15 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Server } from 'node:http';
+import { MongoClient } from 'mongodb';
+import { createRecordingConsentFeature } from '../src/recording-consent/routes.js';
+import { RecordingConsentStore } from '../src/recording-consent/store.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import type { RuhmayaOptions } from '../src/ruhmaya/app.js';
 import type { Principal } from '../src/ruhmaya/access.js';
 import type { HistorySources } from '../src/ruhmaya/history.js';
+import { Problem } from '../src/ruhmaya/http.js';
+import { Records } from '../src/ruhmaya/records.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
 
 const password = 'a test password used only in this fixture';
@@ -390,6 +395,233 @@ test('private chat preserves order and idempotency and checks the live assignmen
 });
 
 const mongoUri = process.env.RUHMAYA_TEST_MONGODB_URI;
+test('manual Meet consent runs only in local development and simulates both roles without Booking', async t => {
+  const env = {
+    NODE_ENV: 'development',
+    RUHMAYA_MEET_CLIENT_ID: 'test-app',
+    RUHMAYA_MEET_CLIENT_SECRET: 'test-secret',
+    RUHMAYA_MEET_REFRESH_TOKEN: 'test-refresh',
+    RUHMAYA_MEET_TEST_LINK: 'https://meet.google.com/aaa-bbbb-ccc',
+    RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID: 'users/1',
+    RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID: 'users/2'
+  };
+  const path = '/api/owner/recording-consent/test';
+  const disabled = await fixture(t, { env: { ...env, NODE_ENV: 'test' } });
+  const disabledOwner = await disabled.signIn('owner');
+  assert.equal((await disabled.call(path, 'GET', undefined, disabledOwner)).status, 404);
+  assert.equal((await disabled.call(path + '/client', 'PUT', { consent: true }, disabledOwner)).status, 404);
+
+  let connected = [{ signedinUser: { user: 'users/1' } }, { signedinUser: { user: 'users/2' } }] as object[];
+  let rosterReads = 0;
+  const realFetch = fetch;
+  t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === '127.0.0.1') return realFetch(input, init);
+    if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test-token', expires_in: 3600 });
+    assert.equal(url.hostname, 'meet.googleapis.com');
+    if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') {
+      return Response.json({ name: 'spaces/test', activeConference: { conferenceRecord: 'conferenceRecords/test' } });
+    }
+    assert.equal(url.pathname, '/v2/conferenceRecords/test/participants');
+    assert.equal(url.searchParams.get('filter'), 'latest_end_time IS NULL');
+    rosterReads++;
+    return Response.json({ participants: connected.map((person, index) => ({
+      name: 'conferenceRecords/test/participants/p' + index, ...person
+    })) });
+  });
+  const host = await fixture(t, { env });
+  const owner = await host.signIn('owner');
+  const instructor = await host.signIn('assigned');
+  const read = async () => {
+    const response = await host.call(path, 'GET', undefined, owner);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    return response.json();
+  };
+  const write = async (role: string, consent: boolean) => {
+    const response = await host.call(path + '/' + role, 'PUT', { consent }, owner);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+
+  assert.equal((await host.call(path)).status, 401);
+  assert.equal((await host.call(path + '/client', 'PUT', { consent: true }, instructor)).status, 403);
+  assert.equal((await host.call(path + '/other', 'PUT', { consent: true }, owner)).status, 400);
+  assert.equal((await host.call(path + '/client', 'PUT', { consent: true }, owner, { Origin: 'https://other.example' })).status, 403);
+  assert.equal((await read()).client.status, 'pending');
+  assert.equal((await write('client', true)).canRecord, false);
+  assert.equal(rosterReads, 0);
+  assert.equal((await write('instructor', true)).canRecord, true);
+
+  const instructorAccount = connected.pop()!;
+  const disconnected = await read();
+  assert.equal(disconnected.bothConnected, false);
+  assert.equal(disconnected.canRecord, false);
+  connected.push(instructorAccount);
+  assert.equal((await read()).canRecord, true);
+  connected.push({ anonymousUser: { displayName: 'Guest' } });
+  const withGuest = await read();
+  assert.equal(withGuest.bothConnected, true);
+  assert.equal(withGuest.hasUnexpectedParticipant, true);
+  assert.equal(withGuest.canRecord, false);
+  connected.pop();
+  assert.equal((await read()).canRecord, true);
+
+  const withdrawal = await write('client', false);
+  assert.equal(withdrawal.client.status, 'withdrawn');
+  assert.equal(typeof withdrawal.client.withdrawnAt, 'number');
+  assert.equal(withdrawal.canRecord, false);
+  const restarted = await fixture(t, { env });
+  const restartedOwner = await restarted.signIn('owner');
+  const fresh = await (await restarted.call(path, 'GET', undefined, restartedOwner)).json();
+  assert.notEqual(fresh.sessionId, withdrawal.sessionId);
+  assert.equal(fresh.client.status, 'pending');
+});
+
+test('recording consent requires both decisions and fresh presence, with withdrawal and session-scoped permissions', async t => {
+  const [clientId, otherClientId, sessionId, otherSessionId] = Array.from({ length: 4 }, () => randomUUID());
+  const start = '2027-01-04T04:30:00.000Z';
+  const end = '2027-01-04T05:30:00.000Z';
+  let roster = { bothConnected: true, hasUnexpectedParticipant: false };
+  let presenceUnavailable = false;
+  let reads = 0;
+  let beforePresence: (() => Promise<void>) | undefined;
+  let appointmentStatus: 'confirmed' | 'cancelled' = 'confirmed';
+  const host = await fixture(t, {
+    clients: {
+      actions: ['booking:read'],
+      async authenticate(req) {
+        const id = req.get('authorization') === 'Fixture client' ? clientId : otherClientId;
+        if (req.get('authorization')) return { kind: 'client', id };
+      }
+    },
+    features: services => [createRecordingConsentFeature(services, {
+      async session(_principal, id) {
+        return { sessionId: id, clientId, purchaseId: randomUUID(), revision: 1, start, end, zone: 'UTC',
+          status: appointmentStatus, eventStatus: 'ready', meetStatus: 'ready' };
+      }
+    }, new RecordingConsentStore(new Records(services.db)), async () => {
+      reads++;
+      await beforePresence?.();
+      if (presenceUnavailable) throw new Problem(503, 'MEET_API_UNAVAILABLE', 'Unavailable');
+      return roster;
+    })]
+  });
+  await host.services.access.registerClient(clientId);
+  await host.services.access.registerClient(otherClientId);
+  const owner = await host.signIn('owner');
+  const instructor = await host.signIn('assigned');
+  const outsider = await host.signIn('outsider');
+  const suffix = '/recording-consent/sessions/';
+  await host.call('/api/owner/clients/' + clientId + '/assignment', 'PUT', { instructorId: 'assigned' }, owner);
+  const ownerRoute = '/api/owner' + suffix + sessionId;
+  const clientRoute = '/api/client' + suffix + sessionId;
+  const clientAuth = { Authorization: 'Fixture client' };
+  const write = (consent: boolean) => host.call(clientRoute, 'PUT', { consent }, undefined, clientAuth);
+  const read = async (cookie = owner) => {
+    const result = await host.call(ownerRoute, 'GET', undefined, cookie);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'private, no-store');
+    return result.json();
+  };
+
+  assert.equal((await host.call(clientRoute, 'PUT', { consent: true })).status, 401);
+  assert.equal((await host.call(clientRoute, 'PUT', { consent: true }, undefined, { Authorization: 'Fixture other' })).status, 403);
+  assert.equal((await host.call(ownerRoute, 'PUT', { consent: true }, owner)).status, 403);
+  assert.equal((await host.call(ownerRoute, 'PUT', { consent: true }, outsider)).status, 403);
+  assert.equal((await host.call(clientRoute, 'PUT', { consent: true, role: 'instructor' }, undefined, clientAuth)).status, 400);
+  assert.equal((await host.call(clientRoute, 'PUT', { consent: true }, undefined, { ...clientAuth, Origin: 'https://other.example' })).status, 403);
+  assert.equal((await read()).client.status, 'pending');
+  assert.equal(reads, 0);
+
+  const first = await (await write(true)).json();
+  assert.equal(first.client.status, 'granted');
+  assert.equal(typeof first.client.grantedAt, 'number');
+  assert.equal(first.instructor.status, 'pending');
+  assert.equal(first.canRecord, false);
+  assert.equal((await (await write(true)).json()).client.grantedAt, first.client.grantedAt);
+  assert.equal(reads, 0);
+  const second = await host.call(ownerRoute, 'PUT', { consent: true }, instructor);
+  assert.equal(second.status, 200);
+  assert.equal((await second.json()).canRecord, true);
+  assert.equal((await (await host.call(clientRoute, 'GET', undefined, undefined, clientAuth)).json()).canRecord, true);
+  const otherSession = await host.call('/api/owner' + suffix + otherSessionId, 'GET', undefined, owner);
+  assert.equal((await otherSession.json()).client.status, 'pending');
+
+  roster = { bothConnected: true, hasUnexpectedParticipant: true };
+  const withGuest = await read();
+  assert.equal(withGuest.bothConnected, true);
+  assert.equal(withGuest.hasUnexpectedParticipant, true);
+  assert.equal(withGuest.canRecord, false);
+  assert.equal(withGuest.client.status, 'granted');
+  assert.equal(withGuest.instructor.status, 'granted');
+  roster = { bothConnected: true, hasUnexpectedParticipant: false };
+  const afterGuestLeft = await read();
+  assert.equal(afterGuestLeft.hasUnexpectedParticipant, false);
+  assert.equal(afterGuestLeft.canRecord, true);
+
+  roster = { bothConnected: false, hasUnexpectedParticipant: false };
+  assert.equal((await read()).canRecord, false);
+  roster = { bothConnected: true, hasUnexpectedParticipant: false };
+  assert.equal((await read()).canRecord, true);
+  presenceUnavailable = true;
+  const outage = await read();
+  assert.equal(outage.bothConnected, null);
+  assert.equal(outage.hasUnexpectedParticipant, null);
+  assert.equal(outage.canRecord, false);
+  assert.equal(outage.client.status, 'granted');
+  presenceUnavailable = false;
+
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  beforePresence = async () => { entered.resolve(); await release.promise; };
+  const duringWithdrawal = read();
+  await entered.promise;
+  try {
+    const withdrawal = await write(false);
+    assert.equal(withdrawal.status, 200);
+    const state = await withdrawal.json();
+    assert.equal(state.client.status, 'withdrawn');
+    assert.equal(state.client.grantedAt, first.client.grantedAt);
+    assert.equal(typeof state.client.withdrawnAt, 'number');
+    assert.equal(state.canRecord, false);
+  } finally {
+    release.resolve();
+    beforePresence = undefined;
+  }
+  assert.equal((await duringWithdrawal).canRecord, false);
+  assert.equal((await (await write(true)).json()).canRecord, true);
+
+  appointmentStatus = 'cancelled';
+  assert.equal((await read()).canRecord, false);
+  assert.equal((await write(true)).status, 409);
+  assert.equal((await write(false)).status, 200);
+  appointmentStatus = 'confirmed';
+  await write(true);
+  await host.call('/api/owner/clients/' + clientId + '/assignment', 'PUT', { instructorId: 'outsider' }, owner);
+  assert.equal((await host.call(ownerRoute, 'GET', undefined, instructor)).status, 403);
+  const reassigned = await read(outsider);
+  assert.equal(reassigned.client.status, 'pending');
+  assert.equal(reassigned.instructor.status, 'pending');
+  assert.equal(reassigned.canRecord, false);
+});
+
+test('MongoDB persists parallel session consent decisions and withdrawal across store instances', { skip: !mongoUri }, async t => {
+  const client = await MongoClient.connect(mongoUri!);
+  const db = client.db('ruhmaya_consent_test_' + randomUUID().replaceAll('-', ''));
+  t.after(async () => { try { await db.dropDatabase(); } finally { await client.close(); } });
+  const scope = { sessionId: randomUUID(), clientId: randomUUID(), instructorId: 'assigned', assignmentId: randomUUID() };
+  const first = new RecordingConsentStore(new Records(db), () => 1000);
+  const second = new RecordingConsentStore(new Records(db), () => 2000);
+  await Promise.all([first.set(scope, 'client', true), second.set(scope, 'instructor', true)]);
+  const persisted = await second.read(scope);
+  assert.deepEqual(persisted?.client, { status: 'granted', grantedAt: 1000, withdrawnAt: null });
+  assert.deepEqual(persisted?.instructor, { status: 'granted', grantedAt: 2000, withdrawnAt: null });
+  await second.set(scope, 'client', false);
+  assert.deepEqual((await first.read(scope))?.client, { status: 'withdrawn', grantedAt: 1000, withdrawnAt: 2000 });
+  assert.equal(await db.collection('ruhmaya_recording_consents').countDocuments(), 1);
+});
+
 test('MongoDB shares Brainer lifecycle and persists staff sessions, catalogue edits and submissions across restarts', { skip: !mongoUri }, async t => {
   const env = {
     BRAINER_MODE: 'production', MONGODB_URI: mongoUri, MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
