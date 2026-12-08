@@ -6,19 +6,19 @@ import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
 import { forbidden, Problem } from '../ruhmaya/http.js';
 import { authorizationUrl, googleIdentityVerifier } from './provider.js';
 import type { Audience, LinkConfig } from './provider.js';
+import { identityMappings, readVerifiedParticipants } from './identities.js';
+import type { Participant } from './identities.js';
 
 const lifetime = 5 * 60_000;
 const secret = () => randomBytes(32).toString('base64url');
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
 const validSecret = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 
-type Participant = { role: 'client' | 'instructor'; principalId: string };
-type Mapping = Participant & { _id: string; googleUserId: string; verifiedAt: Date; version: number };
 type Attempt = { _id: string; stateHash: string; challenge: string; nonce: string; expiresAt: Date };
 
 export async function googleAccountFeature(host: Pick<FeatureServices, 'principal'>, db: Db, config: LinkConfig,
   verify = googleIdentityVerifier(config)): Promise<RuhmayaFeature> {
-  const mappings = db.collection<Mapping>('ruhmaya_google_identities');
+  const mappings = identityMappings(db);
   const attempts = db.collection<Attempt>('ruhmaya_google_link_attempts');
   await Promise.all([
     mappings.createIndex({ googleUserId: 1 }, { unique: true }),
@@ -118,16 +118,18 @@ export async function googleAccountFeature(host: Pick<FeatureServices, 'principa
   return { owner: mount('owner'), client: mount('client'), callbacks: { router: callbacks, path: '/google-account' } };
 }
 
-export async function openGoogleAccountFeature(host: FeatureServices, config: LinkConfig, env: NodeJS.ProcessEnv) {
-  if (host.db) return googleAccountFeature(host, host.db, config);
-  // Development memory mode still requires durable application MongoDB for linking.
-  if (!env.MONGODB_URI) throw new Error('Google account linking requires application MongoDB.');
-  const client = new MongoClient(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+// Memory-mode deployments may keep verified links in application MongoDB even when
+// booking and consent use memory. Both the writer and the roster reader use this DB.
+export async function openGoogleAccounts(host: FeatureServices, config: LinkConfig | undefined, env: NodeJS.ProcessEnv) {
+  const client = !host.db && env.MONGODB_URI ? new MongoClient(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 }) : undefined;
+  const db = host.db ?? client?.db(env.MONGODB_DATABASE || undefined);
+  if (config && !db) throw new Error('Google account linking requires application MongoDB.');
   try {
-    const feature = await googleAccountFeature(host, client.db(env.MONGODB_DATABASE || undefined), config);
-    return { ...feature, close: () => client.close() };
+    const routes = config && db ? await googleAccountFeature(host, db, config) : {};
+    const readParticipants = db && ((clientId: string, instructorId: string) => readVerifiedParticipants(db, clientId, instructorId));
+    return { ...routes, readParticipants, async close() { await client?.close(); } };
   } catch {
-    await client.close();
+    await client?.close();
     throw new Error('Could not initialize Google account linking in application MongoDB.');
   }
 }

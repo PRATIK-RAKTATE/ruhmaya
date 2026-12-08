@@ -11,10 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { createServer as viteServer } from 'vite';
-import { Records } from '../../../server/src/ruhmaya/records.ts';
-import { RecordingStorage, recordingConfig } from '../../../server/src/recordings/storage.ts';
-import { RecordingConsentStore } from '../../../server/src/recording-consent/store.ts';
-import { createRecordingConsentFeature } from '../../../server/src/recording-consent/routes.ts';
+import { createMongoBookingStore } from '../../../server/src/booking/store.ts';
+import { configureRuhmaya } from '../../../server/test/fixtures/ruhmaya-deployment.mjs';
 import { createRuhmayaApp } from '../../../server/src/ruhmaya/app.ts';
 import { hashStaffPassword } from '../../../server/src/ruhmaya/staff.ts';
 import { installSyntheticMedia, inspectDownload } from './recorder-media.mjs';
@@ -28,6 +26,7 @@ after(async () => { await browser?.close(); await mongo?.close(); });
 async function recorder(t, env = {}, booked = false) {
   const dir = await mkdtemp(join(tmpdir(), '.ruhmaya-recorder-files-'));
   const db = mongo.client.db('test_' + randomUUID());
+  const appDb = booked ? mongo.client.db(db.databaseName + '_app') : undefined;
   const meet = { active: true, attendees: ['client', 'instructor'], delayMs: 0, unavailable: false };
   const originalFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (input, options) => {
@@ -56,6 +55,7 @@ async function recorder(t, env = {}, booked = false) {
     if (backend.listening) await new Promise(resolve => backend.close(resolve));
     await app?.close();
     await db.dropDatabase();
+    await appDb?.dropDatabase();
     await rm(dir, { recursive: true, force: true });
     assert.deepEqual(errors, []);
   });
@@ -72,32 +72,36 @@ async function recorder(t, env = {}, booked = false) {
   const bookingPath = '/api/owner/recording-consent/sessions/' + sessionId;
   const passwordHash = await hashStaffPassword(password);
   const actor = booked ? 'instructor' : 'owner';
-  app = await createRuhmayaApp({ clients: { actions: ['booking:read'], async authenticate(req) {
+  let booking;
+  if (booked) {
+    const store = await createMongoBookingStore(appDb);
+    const purchaseId = randomUUID();
+    await store.put('purchases', { _id: purchaseId, buyer: { clientId, ownerId: 'client:' + clientId }, service: { online: true } });
+    await store.put('sessions', { _id: sessionId, purchaseId, clientId, revision: 1, status: 'confirmed',
+      start: Date.now(), end: Date.now() + 3600000, zone: 'UTC',
+      calendar: { event: 'ready', meet: 'ready', joinUrl: 'https://meet.google.com/aaa-bbbb-ccc' } });
+    booking = { ...(await configureRuhmaya({})).booking, store };
+  }
+  app = await createRuhmayaApp({ booking, clients: { actions: ['booking:read'], async authenticate(req) {
     if (booked && req.get('Authorization') === 'Fixture client') return { kind: 'client', id: clientId };
-  } }, features: async services => {
-    if (!booked) return [];
-    const records = new Records(db);
-    const storage = new RecordingStorage(recordingConfig({ RUHMAYA_RECORDING_DIR: dir }), records);
-    await records.ready();
-    await storage.initialize();
-    await services.access.registerClient(clientId);
-    await services.access.assign({ kind: 'staff', role: 'owner', id: 'owner' }, clientId, 'instructor');
-    const feature = createRecordingConsentFeature(services, { async session(idActor, id) {
-      assert.equal(id, sessionId);
-      return { sessionId, clientId, revision: 1, status: 'confirmed' };
-    } }, new RecordingConsentStore(records), async () => ({
-      bothConnected: true, hasUnexpectedParticipant: false, conferenceId: 'conferenceRecords/booked',
-      clientConnected: true, instructorConnected: true
-    }), storage);
-    return [{ ...feature, close: () => storage.close() }];
-  }, env: {
-    RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: booked ? undefined : mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
+  } }, env: {
+    ...(booked && { MONGODB_URI: mongo.uri, MONGODB_DATABASE: appDb.databaseName }),
+    RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
     NODE_ENV: 'development', BRAINER_MODE: 'memory', RUHMAYA_ORIGIN: origin,
     RUHMAYA_STAFF_ACCOUNTS: JSON.stringify(['owner', 'instructor'].map(id => ({ id, username: id, role: id, passwordHash }))),
     RUHMAYA_MEET_CLIENT_ID: 'fixture', RUHMAYA_MEET_CLIENT_SECRET: 'fixture', RUHMAYA_MEET_REFRESH_TOKEN: 'fixture',
-    RUHMAYA_MEET_TEST_LINK: 'https://meet.google.com/aaa-bbbb-ccc',
-    RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID: 'users/client', RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID: 'users/instructor'
+    ...(booked ? {
+      // Even a legacy map matching the live roster cannot authorize a booked recording.
+      RUHMAYA_MEET_GOOGLE_USER_IDS: JSON.stringify({ clients: { [clientId]: 'users/client' }, instructors: { instructor: 'users/instructor' } })
+    } : {
+      RUHMAYA_MEET_TEST_LINK: 'https://meet.google.com/aaa-bbbb-ccc',
+      RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID: 'users/client', RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID: 'users/instructor'
+    })
   } });
+  if (booked) {
+    await app.services.access.registerClient(clientId);
+    await app.services.access.assign({ kind: 'staff', role: 'owner', id: 'owner' }, clientId, 'instructor');
+  }
   backend.on('request', app.app);
   context = await browser.newContext({ baseURL: origin });
   const page = await context.newPage();
@@ -144,7 +148,7 @@ async function recorder(t, env = {}, booked = false) {
     assert.ok([...states.sources, ...states.outputs].every(state => state === 'ended'));
     assert.ok(states.recorders.every(state => state === 'inactive'));
   };
-  return { meet, page, status, consent, enable, start, stopped, db, dir, context, origin, backendOrigin: target, clientId, sessionId, access: app.services.access };
+  return { meet, page, status, consent, enable, start, stopped, db, appDb, dir, context, origin, backendOrigin: target, clientId, sessionId, access: app.services.access };
 }
 
 async function verifyWebM(page) {
@@ -439,8 +443,34 @@ test('duration limit stops, uploads, and stamps the configured retention date', 
 });
 
 
-test('booked storage binds the client and instructor and rechecks the assignment on playback', async t => {
-  const { page, start, stopped, db, context, access, clientId, sessionId } = await recorder(t, {}, true);
+test('booked recording requires both verified identities throughout capture and rechecks assignment on playback', async t => {
+  const { page, start, stopped, consent, db, appDb, context, access, clientId, sessionId } = await recorder(t, {}, true);
+  const identities = appDb.collection('ruhmaya_google_identities');
+  const client = { _id: 'client:' + clientId, role: 'client', principalId: clientId, googleUserId: 'users/client', verifiedAt: new Date(), version: 1 };
+  const instructor = { _id: 'instructor:instructor', role: 'instructor', principalId: 'instructor', googleUserId: 'users/instructor', verifiedAt: new Date(), version: 1 };
+  const eligibility = async () => {
+    const r = await context.request.get('/api/owner/recording-consent/sessions/' + sessionId);
+    assert.equal(r.status(), 200);
+    return (await r.json()).canRecord;
+  };
+  await consent('client', true);
+  await consent('instructor', true);
+  await identities.insertOne(instructor);
+  assert.equal(await eligibility(), false);
+  await identities.deleteOne({ _id: instructor._id });
+  await identities.insertOne(client);
+  assert.equal(await eligibility(), false);
+  await identities.insertOne({ ...instructor, verifiedAt: null });
+  assert.equal(await eligibility(), false);
+  await identities.replaceOne({ _id: instructor._id }, { ...instructor, googleUserId: client.googleUserId });
+  assert.equal(await eligibility(), false);
+  await identities.replaceOne({ _id: instructor._id }, instructor);
+  assert.equal(await eligibility(), true);
+  await start();
+  await identities.deleteOne({ _id: client._id });
+  await stopped('error', 'participant eligibility could not be verified', false);
+
+  await identities.insertOne(client);
   await start();
   await delay(1600);
   await page.locator('#stop').click();

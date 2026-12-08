@@ -209,6 +209,7 @@ test('Express Meet presence protects manual tests and checks booking assignment 
     googleReads++;
     if (upstreamStatus !== 200) return new Response('private upstream message', { status: upstreamStatus });
     if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') return Response.json(activeSpace);
+    if (changeDuringRead) linked = { ...expected, client: 'users/changed' };
     if (url.pathname === participantPath) return Response.json({
       participants: [participant('client', expected.client), participant('instructor', expected.instructor)]
     });
@@ -221,7 +222,9 @@ test('Express Meet presence protects manual tests and checks booking assignment 
   const password = 'fixture staff password';
   const passwordHash = await hashStaffPassword(password);
   const owner = { kind: 'staff', role: 'owner', id: 'owner' } as const;
-  const identities = JSON.stringify({ clients: { [clientId]: expected.client }, instructors: { assigned: expected.instructor } });
+  let linked = { ...expected };
+  let changeDuringRead = false;
+  let databaseUnavailable = false;
   const application = await createRuhmayaApp({
     env: {
       BRAINER_MODE: 'memory', ...credentialsEnv, ...manualEnv,
@@ -231,7 +234,7 @@ test('Express Meet presence protects manual tests and checks booking assignment 
       ])
     },
     features: services => [createMeetPresenceFeature(services,
-      loadMeetConfig({ ...credentialsEnv, RUHMAYA_MEET_GOOGLE_USER_IDS: identities })!, {
+      loadMeetConfig(credentialsEnv)!, {
         async meeting(_principal, id) {
           if (id !== sessionId) throw new BookingError(404, 'session_not_found');
           return {
@@ -239,6 +242,9 @@ test('Express Meet presence protects manual tests and checks booking assignment 
             start: time(0), end: time(60), zone: 'UTC', eventStatus: 'ready', meetStatus: 'ready'
           };
         }
+      }, async (client, instructor) => {
+        if (databaseUnavailable) throw new Error('fixture database unavailable');
+        if (client === clientId && instructor === 'assigned') return linked;
       })]
   });
   const server = application.app.listen(0, '127.0.0.1');
@@ -277,6 +283,20 @@ test('Express Meet presence protects manual tests and checks booking assignment 
   const booked = await realFetch(bookingPath, { headers: { cookie: assignedCookie } });
   assert.equal(booked.status, 200);
   assert.equal((await booked.json()).bothConnected, true);
+
+  databaseUnavailable = true;
+  const priorGoogleReads = googleReads;
+  const unavailable = await realFetch(bookingPath, { headers: { cookie: assignedCookie } });
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).error.code, 'MEET_IDENTITIES_UNAVAILABLE');
+  assert.equal(googleReads, priorGoogleReads);
+  databaseUnavailable = false;
+
+  changeDuringRead = true;
+  const changed = await realFetch(bookingPath, { headers: { cookie: assignedCookie } });
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).error.code, 'MEET_SESSION_CHANGED');
+  changeDuringRead = false;
 
   await application.services.access.assign(owner, clientId, 'other');
   assert.equal((await realFetch(bookingPath, { headers: { cookie: assignedCookie } })).status, 403);
