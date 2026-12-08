@@ -1,3 +1,4 @@
+import { GoogleAccountLink } from './GoogleAccountLink.js';
 import { useState } from 'react';
 import { api } from './api.js';
 import { useNavigation } from './navigation.js';
@@ -151,6 +152,7 @@ function HistoryView({ clientId, audience, canAssign }: { clientId: string; audi
   const thread = history?.thread && paths.thread(history.thread.clientId, history.thread.threadId, audience);
   return <Page title={audience === 'owner' ? 'Client history' : 'Your history'} back={audience === 'owner' ? { href: paths.staff, label: 'Staff workspace' } : undefined}>
     <div className="rm-stack">
+      {audience === 'client' && <GoogleAccountLink audience="client"/>}
       {result.loading ? <Notice>Loading history…</Notice> : result.error ? <>
         <RequestError error={result.error}/>
         <div className="rm-actions"><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></div>

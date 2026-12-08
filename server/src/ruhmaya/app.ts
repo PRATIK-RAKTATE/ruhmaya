@@ -12,6 +12,8 @@ import { bookingConfirmationSource, bookingFollowUpEmail, bookingSessionAccess, 
 import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
+import { loadLinkConfig } from '../google-account/provider.js';
+import { openGoogleAccountFeature } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
 import { createMeetPresenceFeature } from '../meet/routes.js';
 import { openRecordingStorage } from '../recordings/storage.js';
@@ -86,6 +88,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
+  const linkConfig = loadLinkConfig(env);
   const secure = env.BRAINER_MODE !== 'memory';
   const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
   const clientBrowser = options.clients?.browser;
@@ -136,6 +139,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     } catch (error) {
       throw new Error('Could not initialize RUHMAYA records', { cause: error });
     }
+    if (linkConfig) features.push(await openGoogleAccountFeature(services, linkConfig, env));
     const booking = options.booking && await createRuhmayaBookingFeature(services, {
       ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
     });
