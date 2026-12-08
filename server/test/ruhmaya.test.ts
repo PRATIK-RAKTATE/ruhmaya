@@ -412,6 +412,8 @@ test('manual Meet consent runs only in local development and simulates both role
   assert.equal((await disabled.call(path + '/client', 'PUT', { consent: true }, disabledOwner)).status, 404);
 
   let connected = [{ signedinUser: { user: 'users/1' } }, { signedinUser: { user: 'users/2' } }] as object[];
+  let conferenceActive = true;
+  let rosterUnavailable = false;
   let rosterReads = 0;
   const realFetch = fetch;
   t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
@@ -420,11 +422,14 @@ test('manual Meet consent runs only in local development and simulates both role
     if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test-token', expires_in: 3600 });
     assert.equal(url.hostname, 'meet.googleapis.com');
     if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') {
-      return Response.json({ name: 'spaces/test', activeConference: { conferenceRecord: 'conferenceRecords/test' } });
+      return Response.json({
+        name: 'spaces/test', activeConference: conferenceActive ? { conferenceRecord: 'conferenceRecords/test' } : undefined
+      });
     }
     assert.equal(url.pathname, '/v2/conferenceRecords/test/participants');
     assert.equal(url.searchParams.get('filter'), 'latest_end_time IS NULL');
     rosterReads++;
+    if (rosterUnavailable) return new Response(null, { status: 503 });
     return Response.json({ participants: connected.map((person, index) => ({
       name: 'conferenceRecords/test/participants/p' + index, ...person
     })) });
@@ -448,14 +453,42 @@ test('manual Meet consent runs only in local development and simulates both role
   assert.equal((await host.call(path + '/client', 'PUT', { consent: true }, instructor)).status, 403);
   assert.equal((await host.call(path + '/other', 'PUT', { consent: true }, owner)).status, 400);
   assert.equal((await host.call(path + '/client', 'PUT', { consent: true }, owner, { Origin: 'https://other.example' })).status, 403);
-  assert.equal((await read()).client.status, 'pending');
+  const pending = await read();
+  assert.equal(pending.client.status, 'pending');
+  assert.equal(pending.canRecord, false);
+  assert.equal(pending.conferenceId, 'conferenceRecords/test');
+  assert.equal(pending.clientConnected, true);
+  assert.equal(pending.instructorConnected, true);
+  assert.equal(rosterReads, 1);
+
+  conferenceActive = false;
+  const ended = await read();
+  assert.equal(ended.conferenceId, null);
+  assert.equal(ended.clientConnected, false);
+  assert.equal(ended.instructorConnected, false);
+  assert.equal(ended.bothConnected, false);
+  assert.equal(ended.canRecord, false);
+
+  conferenceActive = true;
+  const expected = connected;
+  connected = [];
+  const empty = await read();
+  assert.equal(empty.conferenceId, pending.conferenceId);
+  assert.equal(empty.clientConnected, false);
+  assert.equal(empty.instructorConnected, false);
+  assert.equal(empty.hasUnexpectedParticipant, false);
+  connected = expected;
+
+  const checksBeforeWrite = rosterReads;
   assert.equal((await write('client', true)).canRecord, false);
-  assert.equal(rosterReads, 0);
+  assert.equal(rosterReads, checksBeforeWrite);
   assert.equal((await write('instructor', true)).canRecord, true);
 
   const instructorAccount = connected.pop()!;
   const disconnected = await read();
   assert.equal(disconnected.bothConnected, false);
+  assert.equal(disconnected.clientConnected, true);
+  assert.equal(disconnected.instructorConnected, false);
   assert.equal(disconnected.canRecord, false);
   connected.push(instructorAccount);
   assert.equal((await read()).canRecord, true);
@@ -467,15 +500,25 @@ test('manual Meet consent runs only in local development and simulates both role
   connected.pop();
   assert.equal((await read()).canRecord, true);
 
+  rosterUnavailable = true;
   const withdrawal = await write('client', false);
   assert.equal(withdrawal.client.status, 'withdrawn');
   assert.equal(typeof withdrawal.client.withdrawnAt, 'number');
   assert.equal(withdrawal.canRecord, false);
+  const unavailable = await read();
+  assert.equal(unavailable.client.status, 'withdrawn');
+  assert.equal(unavailable.conferenceId, null);
+  assert.equal(unavailable.bothConnected, null);
+  assert.equal(unavailable.canRecord, false);
+  const headers = { 'X-Recording-Consent-Session': withdrawal.sessionId };
+  assert.equal((await host.call(path + '/client', 'PUT', { consent: true }, owner, headers)).status, 409);
+  assert.equal((await read()).client.status, 'withdrawn');
   const restarted = await fixture(t, { env });
   const restartedOwner = await restarted.signIn('owner');
   const fresh = await (await restarted.call(path, 'GET', undefined, restartedOwner)).json();
   assert.notEqual(fresh.sessionId, withdrawal.sessionId);
-  assert.equal(fresh.client.status, 'pending');
+  assert.equal((await restarted.call(path + '/client', 'PUT', { consent: true }, restartedOwner, headers)).status, 409);
+  assert.equal((await (await restarted.call(path, 'GET', undefined, restartedOwner)).json()).client.status, 'pending');
 });
 
 test('recording consent requires both decisions and fresh presence, with withdrawal and session-scoped permissions', async t => {
@@ -891,4 +934,39 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
   assert.equal(corrected.startsAt, correctedStart);
   assert.deepEqual(corrected.summary.keyPoints, ['Corrected key point.']);
   assert.equal(history.payments.find((row: { paymentId: string }) => row.paymentId === success.attemptId).status, 'partially_refunded');
+});
+
+test('booked recorder tickets are bound to the signed-in instructor, session and original assignment', async t => {
+  const { RecordingStorage, recordingConfig } = await import('../src/recordings/storage.js');
+  const records = new Records();
+  const storage = new RecordingStorage(recordingConfig({}), records);
+  const store = new RecordingConsentStore(records);
+  const [clientId, sessionId, secondSession] = [randomUUID(), randomUUID(), randomUUID()];
+  const host = await fixture(t, { features: services => [createRecordingConsentFeature(services, {
+    async session(_principal, id) {
+      return { sessionId: id, clientId, purchaseId: 'p', revision: 1, start: '', end: '', zone: 'UTC',
+        status: 'confirmed', eventStatus: 'ready', meetStatus: 'ready' };
+    }
+  }, store, async () => ({ bothConnected: true, hasUnexpectedParticipant: false, conferenceId: 'conferenceRecords/test',
+    clientConnected: true, instructorConnected: true }), storage)] });
+  const owner = await host.signIn('owner');
+  const instructor = await host.signIn('assigned');
+  const outsider = await host.signIn('outsider');
+  await host.services.access.registerClient(clientId);
+  const principal = { kind: 'staff', role: 'owner', id: 'owner' } as const;
+  await host.services.access.assign(principal, clientId, 'assigned');
+  const { record } = await host.services.access.require(principal, 'booking:read', { clientId });
+  const scope = { sessionId, clientId, instructorId: 'assigned', assignmentId: record!.assignmentId! };
+  await store.set(scope, 'client', true);
+  await store.set(scope, 'instructor', true);
+  const path = '/api/owner/recording-consent/sessions/' + sessionId + '/recorder';
+  const { storage: { ticket } } = await (await host.call(path, 'GET', undefined, instructor, { 'X-Recording-Ticket': 'new' })).json();
+  assert.match(ticket, /^[a-f0-9-]{36}$/);
+  const seal = path + '/recordings/' + ticket + '/seal';
+  for (const actor of [owner, outsider]) assert.equal((await host.call(seal, 'POST', undefined, actor)).status, 403);
+  assert.equal((await host.call(seal.replace(sessionId, secondSession), 'POST', undefined, instructor)).status, 404);
+  assert.equal((await host.call(seal, 'POST', undefined, instructor)).status, 204);
+  await host.services.access.assign(principal, clientId, 'outsider');
+  assert.equal((await host.call(seal, 'POST', undefined, instructor)).status, 403);
+  assert.equal((await host.call(seal, 'POST', undefined, outsider)).status, 404);
 });

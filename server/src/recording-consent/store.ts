@@ -1,3 +1,4 @@
+import { Problem } from '../ruhmaya/http.js';
 import type { RecordBase, Records } from '../ruhmaya/records.js';
 
 export type ConsentRole = 'client' | 'instructor';
@@ -28,13 +29,14 @@ export class RecordingConsentStore {
     return this.table.get(key(scope));
   }
 
-  async set(scope: ConsentScope, role: ConsentRole, consent: boolean) {
+  async set(scope: ConsentScope, role: ConsentRole, consent: boolean, pendingOnly = false) {
     const _id = key(scope);
     const status = consent ? 'granted' : 'withdrawn';
     for (;;) {
       const record = await this.table.get(_id);
       const previous = record?.[role];
       if (previous?.status === status) return;
+      if (pendingOnly && previous) throw new Problem(409, 'CONSENT_CHANGED', 'The participant’s decision changed.');
       const timestamp = this.now();
       const decision: Decision = {
         status,

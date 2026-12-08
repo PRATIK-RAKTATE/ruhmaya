@@ -6,17 +6,17 @@ import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
 import { forbidden, missing, Problem, uuid } from '../ruhmaya/http.js';
 import type { MeetConfig } from './config.js';
 import { createGoogleMeet } from './google-meet.js';
-import type { ExpectedParticipants, RecordingRoster } from './google-meet.js';
+import type { ExpectedParticipants, RecordingConferenceRoster, RecordingRoster } from './google-meet.js';
 import { meetingPresence } from './presence.js';
 
 type BookingReader = Pick<Booking<Principal | undefined>, 'meeting'>;
-export type ReadRecordingRoster = (principal: Principal, sessionId: string) => Promise<RecordingRoster>;
+export type ReadRecordingRoster = (principal: Principal, sessionId: string) => Promise<RecordingRoster & Partial<RecordingConferenceRoster>>;
 
 export function createMeetPresenceFeature(
   host: Pick<FeatureServices, 'access' | 'principal'>,
   config: MeetConfig,
   booking?: BookingReader
-): RuhmayaFeature & { readRecordingRoster?: ReadRecordingRoster; readManualRecordingRoster?: () => Promise<RecordingRoster> } {
+): RuhmayaFeature & { readRecordingRoster?: ReadRecordingRoster; readManualRecordingRoster?: () => Promise<RecordingConferenceRoster> } {
   const google = createGoogleMeet(config.credentials);
   const router = Router();
   const { manual, identities } = config;

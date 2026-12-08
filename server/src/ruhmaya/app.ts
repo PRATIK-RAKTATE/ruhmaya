@@ -14,6 +14,7 @@ import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
 import { loadMeetConfig } from '../meet/config.js';
 import { createMeetPresenceFeature } from '../meet/routes.js';
+import { openRecordingStorage } from '../recordings/storage.js';
 import { createManualRecordingConsentFeature, createRecordingConsentFeature } from '../recording-consent/routes.js';
 import { RecordingConsentStore } from '../recording-consent/store.js';
 import { Catalogue, serviceId } from './catalogue.js';
@@ -141,11 +142,15 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     if (booking) features.push(booking.feature);
     const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking);
     if (meetPresence) features.push(meetPresence);
+    const local = env.NODE_ENV === 'development' && meetPresence && (booking || meetPresence.readManualRecordingRoster)
+      ? await openRecordingStorage(env, [applicationDirectory, ...(options.assetsDirectory ? [options.assetsDirectory] : [])])
+        .catch(() => { logger.error({ event: 'private_recording_storage_unavailable' }); return undefined; }) : undefined;
+    if (local) features.push({ close: local.close });
     if (env.NODE_ENV === 'development' && env.BRAINER_MODE === 'memory' && meetPresence?.readManualRecordingRoster) {
-      features.push(createManualRecordingConsentFeature(services, meetPresence.readManualRecordingRoster));
+      features.push(createManualRecordingConsentFeature(services, meetPresence.readManualRecordingRoster, local?.storage));
     }
     if (booking) {
-      features.push(createRecordingConsentFeature(services, booking.booking, new RecordingConsentStore(records), meetPresence?.readRecordingRoster));
+      features.push(createRecordingConsentFeature(services, booking.booking, new RecordingConsentStore(records), meetPresence?.readRecordingRoster, local?.storage));
     }
     if (options.aladin) {
       const checks = {

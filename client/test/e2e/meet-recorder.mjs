@@ -1,0 +1,481 @@
+import assert from 'node:assert/strict';
+import { before, after, test } from 'node:test';
+import { createServer as httpServer } from 'node:http';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { disposableMongo } from './recording-database.mjs';
+import { mkdtemp, readdir, rm, stat, readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { createServer as viteServer } from 'vite';
+import { Records } from '../../../server/src/ruhmaya/records.ts';
+import { RecordingStorage, recordingConfig } from '../../../server/src/recordings/storage.ts';
+import { RecordingConsentStore } from '../../../server/src/recording-consent/store.ts';
+import { createRecordingConsentFeature } from '../../../server/src/recording-consent/routes.ts';
+import { createRuhmayaApp } from '../../../server/src/ruhmaya/app.ts';
+import { hashStaffPassword } from '../../../server/src/ruhmaya/staff.ts';
+import { installSyntheticMedia, inspectDownload } from './recorder-media.mjs';
+
+const consentPath = '/api/owner/recording-consent/test';
+const password = 'isolated browser fixture password';
+let browser, mongo;
+before(async () => { mongo = await disposableMongo(); browser = await chromium.launch(); });
+after(async () => { await browser?.close(); await mongo?.close(); });
+
+async function recorder(t, env = {}, booked = false) {
+  const dir = await mkdtemp(join(tmpdir(), '.ruhmaya-recorder-files-'));
+  const db = mongo.client.db('test_' + randomUUID());
+  const meet = { active: true, attendees: ['client', 'instructor'], delayMs: 0, unavailable: false };
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'fixture', expires_in: 3600 });
+    if (url.hostname === '127.0.0.1') return originalFetch(input, options);
+    assert.equal(url.hostname, 'meet.googleapis.com');
+    if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') {
+      return Response.json({ name: 'spaces/test', activeConference: meet.active ? { conferenceRecord: 'conferenceRecords/test' } : undefined });
+    }
+    assert.equal(url.pathname, '/v2/conferenceRecords/test/participants');
+    assert.equal(url.searchParams.get('filter'), 'latest_end_time IS NULL');
+    if (meet.unavailable) return new Response(null, { status: 503 });
+    if (meet.delayMs) await delay(meet.delayMs);
+    return Response.json({ participants: meet.attendees.map(id => ({
+      name: 'conferenceRecords/test/participants/' + id, signedinUser: { user: 'users/' + id }
+    })) });
+  });
+
+  const backend = httpServer();
+  let vite, app, context;
+  const errors = [];
+  t.after(async () => {
+    await context?.close();
+    await vite?.close();
+    if (backend.listening) await new Promise(resolve => backend.close(resolve));
+    await app?.close();
+    await db.dropDatabase();
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  backend.listen(0, '127.0.0.1');
+  await once(backend, 'listening');
+  const target = 'http://127.0.0.1:' + backend.address().port;
+  vite = await viteServer({
+    configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
+    server: { host: '127.0.0.1', port: 0, proxy: { '/api': target } }, logLevel: 'error'
+  });
+  await vite.listen();
+  const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
+  const clientId = randomUUID(), sessionId = randomUUID();
+  const bookingPath = '/api/owner/recording-consent/sessions/' + sessionId;
+  const passwordHash = await hashStaffPassword(password);
+  const actor = booked ? 'instructor' : 'owner';
+  app = await createRuhmayaApp({ clients: { actions: ['booking:read'], async authenticate(req) {
+    if (booked && req.get('Authorization') === 'Fixture client') return { kind: 'client', id: clientId };
+  } }, features: async services => {
+    if (!booked) return [];
+    const records = new Records(db);
+    const storage = new RecordingStorage(recordingConfig({ RUHMAYA_RECORDING_DIR: dir }), records);
+    await records.ready();
+    await storage.initialize();
+    await services.access.registerClient(clientId);
+    await services.access.assign({ kind: 'staff', role: 'owner', id: 'owner' }, clientId, 'instructor');
+    const feature = createRecordingConsentFeature(services, { async session(idActor, id) {
+      assert.equal(id, sessionId);
+      return { sessionId, clientId, revision: 1, status: 'confirmed' };
+    } }, new RecordingConsentStore(records), async () => ({
+      bothConnected: true, hasUnexpectedParticipant: false, conferenceId: 'conferenceRecords/booked',
+      clientConnected: true, instructorConnected: true
+    }), storage);
+    return [{ ...feature, close: () => storage.close() }];
+  }, env: {
+    RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: booked ? undefined : mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
+    NODE_ENV: 'development', BRAINER_MODE: 'memory', RUHMAYA_ORIGIN: origin,
+    RUHMAYA_STAFF_ACCOUNTS: JSON.stringify(['owner', 'instructor'].map(id => ({ id, username: id, role: id, passwordHash }))),
+    RUHMAYA_MEET_CLIENT_ID: 'fixture', RUHMAYA_MEET_CLIENT_SECRET: 'fixture', RUHMAYA_MEET_REFRESH_TOKEN: 'fixture',
+    RUHMAYA_MEET_TEST_LINK: 'https://meet.google.com/aaa-bbbb-ccc',
+    RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID: 'users/client', RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID: 'users/instructor'
+  } });
+  backend.on('request', app.app);
+  context = await browser.newContext({ baseURL: origin });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(installSyntheticMedia);
+  const login = await context.request.post('/api/staff/session', { data: { username: actor, password }, headers: { Origin: origin } });
+  assert.equal(login.status(), 200);
+  await page.goto('/dev/meet-recorder/' + (booked ? '?session=' + sessionId : ''));
+  const status = (state, text) => page.locator('#status[data-state="' + state + '"]').filter({ hasText: text }).waitFor();
+  await status('idle', 'Capture disabled');
+  const consent = async (role, value) => {
+    const path = booked ? (role === 'client' ? bookingPath.replace('/owner/', '/client/') : bookingPath) : consentPath + '/' + role;
+    const result = await context.request.put(path, { data: { consent: value }, headers: { Origin: origin,
+      ...(booked && role === 'client' && { Authorization: 'Fixture client' }) } });
+    assert.equal(result.status(), 200);
+  };
+  const enable = () => page.getByRole('button', { name: 'Enable Capture' }).click();
+  const start = async () => {
+    await consent('instructor', true);
+    await consent('client', true);
+    await enable();
+    await status('recording', 'Recording');
+  };
+  const stopped = async (state, reason, downloadable, storageState = 'saved') => {
+    await status(state, reason);
+    if (downloadable) await page.locator('#storage-status[data-state="' + storageState + '"]').waitFor();
+    else {
+      assert.deepEqual(await readdir(dir), []);
+      assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
+    }
+    assert.equal(await page.locator('#download').isVisible(), downloadable);
+    assert.equal(await page.locator('#start').isEnabled(), true);
+    assert.equal(await page.locator('#stop').isDisabled(), true);
+    const states = await page.evaluate(() => {
+      const { tracks, recorders, audioContexts } = window.captureFixture;
+      return { sources: tracks.map(track => track.readyState),
+        contexts: audioContexts.map(context => context.state),
+        outputs: recorders.flatMap(rec => rec.stream.getTracks().map(track => track.readyState)),
+        recorders: recorders.map(rec => rec.state) };
+    });
+    assert.ok(states.sources.length >= 3);
+    assert.ok(states.contexts.length >= 1 && states.contexts.every(state => state === 'closed'));
+    assert.ok([...states.sources, ...states.outputs].every(state => state === 'ended'));
+    assert.ok(states.recorders.every(state => state === 'inactive'));
+  };
+  return { meet, page, status, consent, enable, start, stopped, db, dir, context, origin, backendOrigin: target, clientId, sessionId, access: app.services.access };
+}
+
+async function verifyWebM(page) {
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download WebM' }).click();
+  const download = await downloadEvent;
+  assert.equal(await download.failure(), null);
+  assert.match(download.suggestedFilename(), /\.webm$/);
+  const bytes = await readFile(await download.path());
+  assert.equal(bytes.subarray(0, 4).toString('hex'), '1a45dfa3');
+  const media = await page.evaluate(inspectDownload, bytes.toString('base64'));
+  assert.deepEqual([media.width, media.height, media.colors], [1280, 720, ['blue', 'red']]);
+  const href = await page.locator('#stored').getAttribute('href');
+  const stored = await page.request.get(href);
+  assert.equal(stored.status(), 200);
+  assert.deepEqual(await stored.body(), bytes);
+  assert.match(stored.headers()['cache-control'], /private, no-store/);
+  assert.ok(media.duration > 0.5 && media.tab > 0.04 && media.mic > 0.04 && media.noise < 0.02, JSON.stringify(media));
+  return { media, bytes, href };
+}
+
+test('either expected participant joining starts recording and leaving ends it across consecutive downloadable takes', async t => {
+  const { meet, page, status, consent, enable, stopped } = await recorder(t);
+  await consent('client', true);
+  await consent('instructor', true);
+  for (const [index, arriving] of ['client', 'instructor'].entries()) {
+    meet.attendees = [arriving === 'client' ? 'instructor' : 'client'];
+    await enable();
+    await status('waiting', 'Waiting for the ' + arriving);
+    assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), index);
+    meet.attendees.push(arriving);
+    await status('recording', 'Recording');
+    meet.attendees.pop();
+    await stopped('stopped', 'The ' + arriving + ' left', true);
+    await verifyWebM(page);
+    meet.attendees.push(arriving);
+    await delay(2200);
+    const counts = await page.evaluate(() => {
+      const { displayGrants, micGrants, recorders } = window.captureFixture;
+      return [displayGrants, micGrants, recorders.length];
+    });
+    assert.deepEqual(counts, Array(3).fill(index + 1));
+  }
+});
+
+for (const reason of ['unexpected participant', 'consent withdrawal', 'Google roster failure', 'eligibility HTTP failure']) {
+  test(reason + ' releases capture and discards the recording', async t => {
+    const { meet, page, consent, start, stopped } = await recorder(t);
+    await start();
+    switch (reason) {
+      case 'unexpected participant':
+        meet.attendees.push('third');
+        await stopped('discarded', 'unexpected participant', false);
+        break;
+      case 'consent withdrawal':
+        await consent('client', false);
+        await stopped('discarded', 'consent was withdrawn', false);
+        break;
+      case 'Google roster failure':
+        meet.unavailable = true;
+        await stopped('error', 'participant eligibility could not be verified', false);
+        break;
+      case 'eligibility HTTP failure':
+        await page.route('**' + consentPath, route => route.fulfill({ status: 503, body: 'Unavailable' }));
+        await stopped('error', 'Recording eligibility could not be verified', false);
+        break;
+    }
+  });
+}
+
+test('meeting ending while waiting for consent releases all sources without creating a file', async t => {
+  const { meet, page, status, enable, stopped } = await recorder(t);
+  await enable();
+  await status('waiting', 'recording consent');
+  meet.attendees = ['instructor'];
+  await status('waiting', 'The client is absent');
+  meet.active = false;
+  await stopped('stopped', 'Meet call ended', false);
+  assert.equal(await page.locator('#storage-status').innerText(), 'Recording never started.');
+  assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), 0);
+});
+
+for (const departure of ['client leaves', 'both leave and Meet ends']) {
+  test('session-bound manual grants start one recording and save it when ' + departure, async t => {
+    const { meet, page, db, dir, context, status, enable, stopped } = await recorder(t);
+    await enable();
+    await status('waiting', 'both participants’ recording consent');
+    await page.getByRole('button', { name: 'Client explicitly agreed' }).click();
+    await status('waiting', 'instructor’s recording consent');
+    assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), 0);
+    await page.getByRole('button', { name: 'Instructor explicitly agreed' }).click();
+    await status('recording', 'Recording');
+    assert.equal(await page.evaluate(() => window.captureFixture.recorders[0].state), 'recording');
+    await delay(1100);
+    meet.attendees = departure === 'client leaves' ? ['instructor'] : [];
+    meet.active = meet.attendees.length > 0;
+    await stopped('stopped', meet.active ? 'client left' : 'Meet call ended', true);
+    const view = await (await context.request.get(consentPath)).json();
+    assert.deepEqual([view.client.status, view.instructor.status, view.canRecord], ['granted', 'granted', false]);
+    const { bytes, href } = await verifyWebM(page);
+    const row = await db.collection('ruhmaya_recordings').findOne({ _id: href.split('/').at(-1) });
+    assert.equal(row.sessionId, view.sessionId);
+    assert.equal(row.storageStatus, 'saved');
+    assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 1);
+    assert.deepEqual(await readFile(join(dir, row.relativePath)), bytes);
+  });
+}
+
+test('consent granted after arming starts one recorder and conference end finalizes its download', async t => {
+  const { meet, page, status, enable, consent, stopped } = await recorder(t);
+  await enable();
+  await status('waiting', 'both participants’ recording consent');
+  await consent('instructor', true);
+  await status('waiting', 'client’s recording consent');
+  assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), 0);
+  await consent('client', true);
+  await status('recording', 'Recording');
+  meet.active = false;
+  await stopped('stopped', 'Meet call ended', true);
+  assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), 1);
+  await verifyWebM(page);
+});
+
+test('Emergency Stop finalizes a decodable take and releases all sources', async t => {
+  const { page, start, stopped } = await recorder(t);
+  await start();
+  await delay(1100);
+  await page.getByRole('button', { name: 'Emergency Stop' }).click();
+  await stopped('stopped', 'Recording stopped', true);
+  await verifyWebM(page);
+});
+
+test('expired eligibility stops recording during a slow renewal and ignores its late positive result', async t => {
+  const { meet, page, consent, enable, status, stopped } = await recorder(t);
+  await consent('instructor', true);
+  await consent('client', true);
+  // Both requests finish inside their 5s timeout. The second response arrives
+  // after the first snapshot's 8s lifetime (3.5s check + 2s poll gap + 3.5s check).
+  meet.delayMs = 3500;
+  await enable();
+  await status('recording', 'Recording');
+  await stopped('error', 'eligibility expired', false);
+  await delay(1700);
+  assert.equal(await page.evaluate(() => window.captureFixture.recorders.length), 1);
+  await stopped('error', 'eligibility expired', false);
+});
+
+test('a disk-spooled take saves once with session metadata, private playback, and measured compression', async t => {
+  const { page, start, stopped, dir, db, context, origin, backendOrigin } = await recorder(t);
+  await start();
+  await delay(30000);
+  const spools = await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('ruhmaya-recorder');
+    const names = [];
+    for await (const [name] of dir.entries()) names.push(name);
+    return names;
+  });
+  await page.locator('#stop').click();
+  await stopped('stopped', 'Recording stopped', true);
+  const { bytes, media, href } = await verifyWebM(page);
+  assert.ok(spools.some(name => name.startsWith('take-')), JSON.stringify(spools));
+  const id = href.split('/').at(-1);
+  const collection = db.collection('ruhmaya_recordings');
+  const row = await collection.findOne({ _id: id });
+  const { sessionId } = await (await context.request.get(consentPath)).json();
+  assert.equal(row.relativePath, sessionId + '_' + id + '.webm');
+  assert.equal(row.sessionId, sessionId);
+  for (const field of ['clientId', 'instructorId', 'assignmentId']) assert.match(row[field], /^[a-f0-9-]{36}$/);
+  assert.equal(row.mimeType, 'video/webm');
+  assert.equal(row.ownerId, 'owner');
+  assert.equal(row.storageStatus, 'saved');
+  assert.equal(row.retentionExpiry, null);
+  assert.equal(row.endedAt - row.startedAt, row.durationMs);
+  assert.deepEqual(Object.keys(row).sort(), ['_id','assignmentId','checksum','clientId','createdAt','durationMs','endedAt','instructorId',
+    'manual','mimeType','ownerId','relativePath','retentionExpiry','sessionId','size','startedAt','storageStatus'].sort());
+  assert.equal(row.size, bytes.length);
+  assert.equal(row.checksum, createHash('sha256').update(bytes).digest('hex'));
+  assert.deepEqual(await readdir(dir), [row.relativePath]);
+  const path = join(dir, row.relativePath);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await stat(dir)).mode & 0o777, 0o700);
+  assert.deepEqual(await readFile(path), bytes);
+  const { inspectWebM } = await import('../../../server/src/recordings/media.ts');
+  const probe = await inspectWebM(path);
+  assert.deepEqual([probe.width, probe.height], [1280, 720]);
+  assert.ok(probe.fps >= 12 && probe.fps <= 16, JSON.stringify(probe));
+  assert.ok(probe.audioBps > 51000 && probe.audioBps < 77000, JSON.stringify(probe));
+  assert.ok(probe.videoBps > 325000 && probe.videoBps < 725000, JSON.stringify(probe));
+  assert.ok(Math.abs(probe.durationMs / 1000 - media.duration) < 0.2);
+  const bps = 8000 * bytes.length / probe.durationMs;
+  t.diagnostic(JSON.stringify({ ...probe, bytes: bytes.length, aggregateBps: bps, projected45MinMB: bps * 2700 / 8000000 }));
+  const headers = { Origin: origin, 'Content-Type': 'video/webm', 'X-Recording-Duration-Ms': String(row.durationMs) };
+  const range = await context.request.get(href, { headers: { Range: 'bytes=0-3' } });
+  assert.equal(range.status(), 206);
+  assert.deepEqual(await range.body(), bytes.subarray(0, 4));
+  const replay = await context.request.put(href, { data: bytes, headers });
+  assert.equal(replay.status(), 200);
+  assert.equal(await collection.countDocuments(), 1);
+  assert.deepEqual(await readdir(dir), [row.relativePath]);
+  const stranger = await browser.newContext({ baseURL: origin });
+  try {
+    assert.equal((await stranger.request.get(href)).status(), 401);
+    assert.equal((await stranger.request.put(new URL(href, backendOrigin).href, { data: bytes, headers })).status(), 401);
+    assert.equal((await stranger.request.put(href, { data: Buffer.from('probe'), headers })).status(), 401);
+  } finally { await stranger.close(); }
+  assert.equal((await context.request.put(href, { data: Buffer.from('probe'), headers: { ...headers, Origin: 'https://elsewhere.invalid' } })).status(), 403);
+  assert.ok([400,404].includes((await context.request.get(href.replace(id, '%2e%2e%2fprivate'))).status()));
+  await page.reload();
+  await page.waitForFunction(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('ruhmaya-recorder');
+    for await (const _ of dir.entries()) return false;
+    return true;
+  });
+});
+
+test('failed and interrupted uploads leave no partial files and retry saves the same take', async t => {
+  const { page, start, stopped, dir, db, context, origin, backendOrigin } = await recorder(t);
+  let path;
+  const pattern = '**/test/recordings/*';
+  await page.route(pattern, route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    path = new URL(route.request().url()).pathname;
+    return route.abort('connectionreset');
+  });
+  await start();
+  await delay(1500);
+  await page.locator('#stop').click();
+  await stopped('stopped', 'Recording stopped', true, 'failed');
+  const headers = { Origin: origin, 'Content-Type': 'video/webm', 'X-Recording-Duration-Ms': '1400' };
+  const overDuration = await context.request.put(path, { data: Buffer.from('probe'), headers: { ...headers, 'X-Recording-Duration-Ms': '90000000' } });
+  assert.equal(overDuration.status(), 413);
+  let response = await context.request.put(path, { data: Buffer.from('damaged WebM'), headers });
+  assert.equal(response.status(), 422);
+  const bytes = await page.evaluate(async () => Array.from(new Uint8Array(await (await fetch(document.querySelector('#download').href)).arrayBuffer())));
+  response = await context.request.put(path, { data: Buffer.from(bytes).subarray(0, Math.floor(bytes.length * 0.63)), headers });
+  assert.equal(response.status(), 422);
+  // Abort an actual backend socket after the private partial has been written.
+  const { request } = await import('node:http');
+  const cookies = (await context.cookies()).map(c => c.name + '=' + c.value).join('; ');
+  const req = request(new URL(path, backendOrigin), { method: 'PUT', headers: { ...headers, Cookie: cookies, 'Content-Length': 900000 } });
+  req.on('error', () => {});
+  try {
+    req.write(Buffer.alloc(4000));
+    await waitUntil(async () => (await readdir(dir)).some(name => name.endsWith('.part')));
+  } finally { req.destroy(); }
+  await waitUntil(async () => (await readdir(dir)).length === 0);
+  assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
+  await page.unroute(pattern);
+  await page.locator('#retry').click();
+  await page.locator('#storage-status[data-state="saved"]').waitFor();
+  await verifyWebM(page);
+  assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 1);
+});
+
+async function waitUntil(check) {
+  for (let i = 0; i < 80; i++) {
+    if (await check()) return;
+    await delay(50);
+  }
+  assert.fail('The storage operation did not reach its expected state');
+}
+
+for (const [name, config] of [
+  ['total byte quota', { RUHMAYA_RECORDING_TOTAL_BYTES: '32' }],
+  ['free disk reserve', { RUHMAYA_RECORDING_FREE_BYTES: '9000000000000000' }]
+]) {
+  test(name + ' rejects storage, retains the download and cleans the directory', async t => {
+    const { page, start, stopped, dir, db } = await recorder(t, config);
+    await start();
+    await delay(1100);
+    await page.locator('#stop').click();
+    await stopped('stopped', 'Recording stopped', true, 'failed');
+    assert.match(await page.locator('#storage-status').innerText(), /insufficient space/);
+    assert.deepEqual(await readdir(dir), []);
+    assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
+  });
+}
+
+test('individual file limit stops capture before upload', async t => {
+  const { start, stopped } = await recorder(t, { RUHMAYA_RECORDING_MAX_BYTES: '32' });
+  await start();
+  await stopped('error', 'file size limit', false);
+});
+
+test('duration limit stops, uploads, and stamps the configured retention date', async t => {
+  const { start, stopped, db } = await recorder(t, { RUHMAYA_RECORDING_MAX_SECONDS: '2', RUHMAYA_RECORDING_RETENTION_DAYS: '3' });
+  await start();
+  await stopped('stopped', 'duration limit', true);
+  const row = await db.collection('ruhmaya_recordings').findOne({});
+  assert.equal(row.retentionExpiry - row.endedAt, 3 * 86400000);
+});
+
+
+test('booked storage binds the client and instructor and rechecks the assignment on playback', async t => {
+  const { page, start, stopped, db, context, access, clientId, sessionId } = await recorder(t, {}, true);
+  await start();
+  await delay(1600);
+  await page.locator('#stop').click();
+  await stopped('stopped', 'Recording stopped', true);
+  const { href } = await verifyWebM(page);
+  const row = await db.collection('ruhmaya_recordings').findOne({});
+  assert.equal(row.sessionId, sessionId);
+  assert.equal(row.clientId, clientId);
+  assert.equal(row.instructorId, 'instructor');
+  assert.equal(row.manual, false);
+  await access.assign({ kind: 'staff', role: 'owner', id: 'owner' }, clientId, 'new-instructor');
+  assert.equal((await context.request.get(href)).status(), 403);
+});
+
+
+test('high-motion screen content stays playable and reports actual variable-bitrate consumption', async t => {
+  const { page, start, stopped, dir, db } = await recorder(t);
+  await page.evaluate(() => sessionStorage.setItem('stress-video', '1'));
+  await start();
+  await delay(8000);
+  await page.locator('#stop').click();
+  await stopped('stopped', 'Recording stopped', true);
+  await verifyWebM(page);
+  const row = await db.collection('ruhmaya_recordings').findOne({});
+  const { inspectWebM } = await import('../../../server/src/recordings/media.ts');
+  const result = await inspectWebM(join(dir, row.relativePath));
+  t.diagnostic(JSON.stringify({ scene: 'full-screen motion', ...result, bytes: row.size,
+    projected45MinMB: row.size / result.durationMs * 2700 / 1000 }));
+});
+
+test('a guest detected by the final server check overrides an otherwise eligible manual stop', async t => {
+  const { page, meet, start, stopped } = await recorder(t);
+  await start();
+  // The browser still holds its last eligible response.
+  meet.attendees.push('third');
+  await page.locator('#stop').click();
+  await stopped('discarded', 'could not be verified', false);
+});

@@ -25,6 +25,11 @@ export type MeetCredentials = { clientId: string; clientSecret: string; refreshT
 export type ParticipantSession = z.infer<typeof session>;
 export type ExpectedParticipants = { client: string; instructor: string };
 export type RecordingRoster = { bothConnected: boolean; hasUnexpectedParticipant: boolean };
+export type RecordingConferenceRoster = RecordingRoster & {
+  conferenceId: string | null;
+  clientConnected: boolean;
+  instructorConnected: boolean;
+};
 
 type Token = { value: string; expiresAt: number };
 const api = 'https://meet.googleapis.com/v2/';
@@ -160,10 +165,12 @@ export function createGoogleMeet(credentials: MeetCredentials, transport = fetch
       return { client, instructor };
     },
 
-    async recordingRoster(link: string, expected: ExpectedParticipants): Promise<RecordingRoster> {
+    async recordingRoster(link: string, expected: ExpectedParticipants): Promise<RecordingConferenceRoster> {
       const signal = AbortSignal.timeout(timeoutMs);
       const conference = await activeConference(link, signal);
-      if (!conference) return { bothConnected: false, hasUnexpectedParticipant: false };
+      if (!conference) {
+        return { conferenceId: null, clientConnected: false, instructorConnected: false, bothConnected: false, hasUnexpectedParticipant: false };
+      }
 
       const path = conference + '/participants';
       const participants = await list(path, participantPage, signal, 'latest_end_time IS NULL');
@@ -171,8 +178,13 @@ export function createGoogleMeet(credentials: MeetCredentials, transport = fetch
         if (!value.name.startsWith(path + '/')) throw providerError();
         return value.signedinUser?.user;
       }));
+      const clientConnected = users.has(expected.client);
+      const instructorConnected = users.has(expected.instructor);
       return {
-        bothConnected: users.has(expected.client) && users.has(expected.instructor),
+        conferenceId: conference,
+        clientConnected,
+        instructorConnected,
+        bothConnected: clientConnected && instructorConnected,
         hasUnexpectedParticipant: [...users].some(user => user !== expected.client && user !== expected.instructor)
       };
     }

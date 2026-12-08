@@ -1,9 +1,11 @@
+import { mountRecordingRoutes } from '../recordings/routes.js';
+import type { RecordingStorage } from '../recordings/storage.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 import { BookingError } from '../booking/contracts.js';
 import type { Booking } from '../booking/booking.js';
-import type { RecordingRoster } from '../meet/google-meet.js';
+import type { RecordingConferenceRoster, RecordingRoster } from '../meet/google-meet.js';
 import type { ReadRecordingRoster } from '../meet/routes.js';
 import type { DirectPrincipal, Principal } from '../ruhmaya/access.js';
 import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
@@ -32,7 +34,7 @@ function statusView(sessionId: string, record: ConsentRecord, roster: RecordingR
   };
 }
 
-async function availableRoster(read: () => Promise<RecordingRoster>) {
+async function availableRoster<T extends RecordingRoster>(read: () => Promise<T>) {
   try {
     return await read();
   } catch (error) {
@@ -41,7 +43,7 @@ async function availableRoster(read: () => Promise<RecordingRoster>) {
   }
 }
 
-export function createManualRecordingConsentFeature(host: Host, readRoster: () => Promise<RecordingRoster>): RuhmayaFeature {
+export function createManualRecordingConsentFeature(host: Host, readRoster: () => Promise<RecordingConferenceRoster>, storage?: RecordingStorage): RuhmayaFeature {
   const scope: ConsentScope = {
     sessionId: randomUUID(), clientId: randomUUID(), instructorId: randomUUID(), assignmentId: randomUUID()
   };
@@ -49,28 +51,40 @@ export function createManualRecordingConsentFeature(host: Host, readRoster: () =
   const role = z.enum(['client', 'instructor']);
   const router = express.Router();
 
-  async function status() {
-    const record = await store.read(scope);
-    if (!bothGranted(record)) return statusView(scope.sessionId, record, null);
-    const roster = await availableRoster(readRoster);
-    return statusView(scope.sessionId, await store.read(scope), roster);
+  async function status(alwaysCheckRoster: boolean) {
+    let record = await store.read(scope);
+    let roster: RecordingConferenceRoster | null = null;
+    if (alwaysCheckRoster || bothGranted(record)) {
+      roster = await availableRoster(readRoster);
+      record = await store.read(scope);
+    }
+    return {
+      ...statusView(scope.sessionId, record, roster),
+      conferenceId: roster?.conferenceId ?? null,
+      clientConnected: roster?.clientConnected ?? null,
+      instructorConnected: roster?.instructorConnected ?? null
+    };
   }
 
-  router.get('/test', async (req, res) => {
-    await host.access.require(host.principal(req), 'management');
-    res.json(await status());
-  });
+  mountRecordingRoutes(router, '/test', storage, async req => {
+    const p = host.principal(req);
+    await host.access.require(p, 'management');
+    if (p.kind !== 'staff' || p.role !== 'owner') throw forbidden();
+    return { actor: p.id, scope };
+  }, () => status(true), true);
   router.put('/test/:role', json, async (req, res) => {
     await host.access.require(host.principal(req), 'management');
+    const boundSession = req.get('X-Recording-Consent-Session');
+    if (boundSession !== undefined && boundSession !== scope.sessionId) throw new Problem(409, 'SESSION_CHANGED', 'The manual test session changed.');
     const { consent } = consentInput.parse(req.body);
-    await store.set(scope, role.parse(req.params.role), consent);
-    res.json(await status());
+    await store.set(scope, role.parse(req.params.role), consent, boundSession !== undefined && consent);
+    res.json(await status(false));
   });
   return { owner: { path: '/recording-consent', router } };
 }
 
 export function createRecordingConsentFeature(
-  host: Host, booking: BookingReader, store: RecordingConsentStore, readRecordingRoster?: ReadRecordingRoster
+  host: Host, booking: BookingReader, store: RecordingConsentStore, readRecordingRoster?: ReadRecordingRoster, storage?: RecordingStorage
 ): RuhmayaFeature {
   async function target(principal: Principal, sessionId: string) {
     if (principal.kind === 'delegated') throw forbidden();
@@ -129,6 +143,24 @@ export function createRecordingConsentFeature(
     await store.set(scope, consentRole(principal, scope), consent);
     res.json(await consentStatus(await target(principal, session.sessionId)));
   });
+  if (storage && readRecordingRoster) {
+    mountRecordingRoutes(router, path + '/recorder', storage, async req => {
+      const current = await target(host.principal(req), uuid.parse(req.params.sessionId));
+      if (!current.scope || current.session.status !== 'confirmed' || current.principal.kind !== 'staff' ||
+          current.principal.role !== 'instructor' || current.principal.id !== current.scope.instructorId) throw forbidden();
+      return { actor: current.principal.id, scope: current.scope };
+    }, async (req, { scope }) => {
+      const principal = host.principal(req);
+      const before = await target(principal, scope.sessionId);
+      let roster = await availableRoster(() => readRecordingRoster(principal, scope.sessionId));
+      const current = await target(principal, scope.sessionId);
+      if (current.scope?.assignmentId !== scope.assignmentId || current.session.status !== 'confirmed' ||
+          current.session.revision !== before.session.revision) roster = null;
+      return { ...statusView(scope.sessionId, await store.read(scope), roster),
+        conferenceId: roster?.conferenceId ?? null, clientConnected: roster?.clientConnected ?? null,
+        instructorConnected: roster?.instructorConnected ?? null };
+    });
+  }
   const mount = { path: '/recording-consent', router };
   return { owner: mount, client: mount };
 }

@@ -107,11 +107,14 @@ test('Meet recording roster excludes departed guests and matches active people b
   const phone = { name: conference + '/participants/dialin', phoneUser: { displayName: 'Phone' } };
   let extra: typeof guest | typeof anonymous | typeof phone | undefined = guest;
   let instructorPresent = true;
+  let conferenceActive = true;
   let pageUnavailable = false;
   const google = createGoogleMeet(credentials, async request => {
     const url = new URL(String(request));
     if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
-    if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') return Response.json(activeSpace);
+    if (url.pathname === '/v2/spaces/aaa-bbbb-ccc') {
+      return Response.json(conferenceActive ? activeSpace : { name: activeSpace.name });
+    }
     assert.equal(url.pathname, participantPath);
     assert.equal(url.searchParams.get('filter'), 'latest_end_time IS NULL');
     if (url.searchParams.get('pageToken') === 'next') {
@@ -127,17 +130,22 @@ test('Meet recording roster excludes departed guests and matches active people b
     });
   });
   const roster = () => google.recordingRoster(link, expected);
+  const bothPresent = { conferenceId: conference, clientConnected: true, instructorConnected: true, bothConnected: true };
   for (const unexpected of [guest, anonymous, phone]) {
     extra = unexpected;
-    assert.deepEqual(await roster(), { bothConnected: true, hasUnexpectedParticipant: true });
+    assert.deepEqual(await roster(), { ...bothPresent, hasUnexpectedParticipant: true });
     extra = undefined;
-    assert.deepEqual(await roster(), { bothConnected: true, hasUnexpectedParticipant: false });
+    assert.deepEqual(await roster(), { ...bothPresent, hasUnexpectedParticipant: false });
   }
   instructorPresent = false;
   extra = guest;
-  assert.deepEqual(await roster(), { bothConnected: false, hasUnexpectedParticipant: true });
+  assert.deepEqual(await roster(), { ...bothPresent, instructorConnected: false, bothConnected: false, hasUnexpectedParticipant: true });
   pageUnavailable = true;
   await assert.rejects(roster(), { status: 503, code: 'MEET_API_UNAVAILABLE' });
+  conferenceActive = false;
+  assert.deepEqual(await roster(), {
+    conferenceId: null, clientConnected: false, instructorConnected: false, bothConnected: false, hasUnexpectedParticipant: false
+  });
 });
 
 test('Meet refreshes expired tokens and retries a rejected token once, sharing concurrent refreshes', async () => {
