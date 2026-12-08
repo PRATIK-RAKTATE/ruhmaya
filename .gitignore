@@ -20,3 +20,7 @@ coverage/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Private local recorder media and incomplete uploads
+*.webm
+*.part

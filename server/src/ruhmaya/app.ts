@@ -12,6 +12,11 @@ import { bookingConfirmationSource, bookingFollowUpEmail, bookingSessionAccess, 
 import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
+import { loadMeetConfig } from '../meet/config.js';
+import { createMeetPresenceFeature } from '../meet/routes.js';
+import { openRecordingStorage } from '../recordings/storage.js';
+import { createManualRecordingConsentFeature, createRecordingConsentFeature } from '../recording-consent/routes.js';
+import { RecordingConsentStore } from '../recording-consent/store.js';
 import { Catalogue, serviceId } from './catalogue.js';
 import { Chat } from './chat.js';
 import { UserContext } from './history.js';
@@ -80,6 +85,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const env = options.env ?? process.env;
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
+  const meet = loadMeetConfig(env);
   const secure = env.BRAINER_MODE !== 'memory';
   const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
   const clientBrowser = options.clients?.browser;
@@ -134,6 +140,18 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
     });
     if (booking) features.push(booking.feature);
+    const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking);
+    if (meetPresence) features.push(meetPresence);
+    const local = env.NODE_ENV === 'development' && meetPresence && (booking || meetPresence.readManualRecordingRoster)
+      ? await openRecordingStorage(env, [applicationDirectory, ...(options.assetsDirectory ? [options.assetsDirectory] : [])])
+        .catch(() => { logger.error({ event: 'private_recording_storage_unavailable' }); return undefined; }) : undefined;
+    if (local) features.push({ close: local.close });
+    if (env.NODE_ENV === 'development' && env.BRAINER_MODE === 'memory' && meetPresence?.readManualRecordingRoster) {
+      features.push(createManualRecordingConsentFeature(services, meetPresence.readManualRecordingRoster, local?.storage));
+    }
+    if (booking) {
+      features.push(createRecordingConsentFeature(services, booking.booking, new RecordingConsentStore(records), meetPresence?.readRecordingRoster, local?.storage));
+    }
     if (options.aladin) {
       const checks = {
         'context:read': 'history:read', 'follow-up:draft': 'history:read', 'booking:change': 'booking:change',

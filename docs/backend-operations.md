@@ -61,6 +61,109 @@ If a paid appointment's meeting link is missing, open the staff purchase respons
 
 Aladin reads permission-filtered `UserContext.read` and resolves the live staff assignment before acting on a session. Each feature supplies its source projection by `clientId` and `sessionId` through `RuhmayaFeature.history`. Payment, booking and summary changes appear from their owners on the next history read. Keep staff-only fields inside the source and explicitly approve client-visible summaries or follow-ups. For delegated operations, construct a trusted `Principal` from the verified actor with exact action and target grants. Public requests supply no principals or grants. Reflection Room entries have no submission endpoint and are excluded from the catalogue, intake, history, and assistant contracts.
 
+## Google Meet participant presence
+
+Set `RUHMAYA_MEET_CLIENT_ID`, `RUHMAYA_MEET_CLIENT_SECRET`, and `RUHMAYA_MEET_REFRESH_TOKEN` in the server's local `.env` or deployment secrets. Use a refresh token issued to that OAuth client by the meeting organizer with the `https://www.googleapis.com/auth/meetings.space.readonly` scope. RUHMAYA obtains and caches the access token in memory, refreshes it before expiry, and retries one rejected access token. An OAuth error can mean the organizer needs to authorize again.
+
+For a local test, set `BRAINER_MODE=memory`, provision an owner account as described above, and set these three variables to your manual test values:
+
+- `RUHMAYA_MEET_TEST_LINK` takes the manually created `https://meet.google.com/...` join link.
+- `RUHMAYA_MEET_TEST_CLIENT_GOOGLE_USER_ID` takes the test client's verified `signedinUser.user` from the Meet API, in `users/...` format.
+- `RUHMAYA_MEET_TEST_INSTRUCTOR_GOOGLE_USER_ID` takes the assigned test instructor's distinct verified Google user ID in the same format.
+
+Run `npm run dev` from the repository root. With an owner session cookie from `POST /api/staff/session`, request `GET /api/owner/meet/test/presence`. The route is available independently of Booking. Repeat the request as the client and instructor join, as either leaves, and after they rejoin. The `bothConnected` value should go from `false` to `true` to `false` to `true`. The reconnecting role's `reconnections` should increment. Leaving from one device while connected on another keeps the role present.
+
+For booked appointments, configure `RUHMAYA_MEET_GOOGLE_USER_IDS` as a JSON object with `clients` keyed by RUHMAYA client UUID and `instructors` keyed by RUHMAYA staff ID. The values are the verified Google `users/...` IDs. An owner or the client's currently assigned instructor can call `GET /api/owner/meet/sessions/{sessionId}/presence` when the appointment has a ready Meet link. RUHMAYA resolves the link and both identities on the server. A missing mapping or a meeting that is still being provisioned returns 409.
+
+Both routes read the active conference on request. Each role returns `not_joined`, `present`, or `left` with the timestamps of its latest continuous connection and the number of reconnects in that conference. When there is no active conference, both roles are null and `bothConnected` is false. If Google returns an error, the API returns an error response instead of an attendance result. Call the endpoint again to refresh the snapshot.
+
+## Session recording consent
+
+For booked sessions, the client uses `GET /api/client/recording-consent/sessions/{sessionId}` and assigned staff use `GET /api/owner/recording-consent/sessions/{sessionId}`. The owner can also read the status. Use `PUT` on the same path with `{"consent":true}` to grant consent for a confirmed appointment or `{"consent":false}` to withdraw. Only the client and assigned instructor can write, each for their own role.
+
+MongoDB stores the latest decision for each role with `grantedAt` and `withdrawnAt` as Unix milliseconds. A decision applies to one booking session and its current instructor assignment. Both participants need to consent again after reassignment. Repeating the same decision preserves its timestamp.
+
+`canRecord` is true only when both current decisions are granted and the active Meet roster contains both verified Google accounts and nobody else. `hasUnexpectedParticipant` is true when a guest, anonymous user, or dial-in participant is connected. Multiple connections from either authorized Google account are allowed. Results are recalculated on each request, so eligibility can return after the guest leaves. `bothConnected` and `hasUnexpectedParticipant` are null when the roster is unavailable or the consent check skips it. Withdrawal is saved independently of Google availability.
+
+### Test consent with a manual Meet link
+
+Use the six Meet OAuth and manual test variables from the participant presence section and a configured RUHMAYA owner account. Start an isolated backend from the repository root. These command-line overrides leave the existing deployment settings in `.env` intact.
+
+```bash
+NODE_ENV=development BRAINER_MODE=memory RUHMAYA_DEPLOYMENT_MODULE= \
+  BRAINER_HOST=127.0.0.1 BRAINER_PORT=3001 RUHMAYA_ORIGIN=http://127.0.0.1:5174 npm run dev
+```
+
+In another terminal, start Vite on a matching port.
+
+```bash
+BRAINER_DEV_API_PORT=3001 npm run dev -w client -- --host 127.0.0.1 --port 5174 --strictPort
+```
+
+1. Open `http://127.0.0.1:5174/staff/sign-in` and sign in as owner. Run the following in the browser console on that origin.
+
+   ```js
+   async function meetConsent(role, consent) {
+     const base = '/api/owner/recording-consent/test';
+     const res = await fetch(role ? base + '/' + role : base, role ? {
+       method: 'PUT',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ consent })
+     } : {});
+     console.log(res.status, await res.json());
+   }
+   ```
+
+2. Run `await meetConsent()` to see two pending decisions. Run `await meetConsent('client', true)` and `await meetConsent('instructor', true)` to simulate separate grants. The endpoint uses a generated test session ID.
+3. Join the manual link with the two configured Google accounts and run `await meetConsent()`. Expect `bothConnected: true`, `hasUnexpectedParticipant: false`, and `canRecord: true`. Have either account leave, check for `canRecord: false`, and have them rejoin and check for `true`.
+4. Admit a third account or anonymous guest. Both expected people can still be connected, but `hasUnexpectedParticipant` becomes true and `canRecord` becomes false. After the guest leaves, check again for `canRecord: true`.
+5. Run `await meetConsent('client', false)` or `await meetConsent('instructor', false)`. The selected role becomes withdrawn and `canRecord` becomes false. Grant again to repeat the checks.
+
+The test endpoints are mounted only with `NODE_ENV=development`, `BRAINER_MODE=memory`, and a configured manual Meet. Decisions are shared by the owners of that local test instance and reset when it restarts.
+
+The development consent `GET` checks the roster even while consent is pending. `conferenceId` and the two per-role connection flags help distinguish a missing participant from an ended call. A null `conferenceId` with both connection flags `false` means no active call. Null connection flags mean the roster could not be verified.
+
+## Google Meet recorder prototype
+
+Use the [manual Meet consent setup](#test-consent-with-a-manual-meet-link). Start the memory-mode backend, sign in as a development owner through Vite, and open the recorder on that same origin. The recorder uses the same owner session and test endpoint. The production build excludes the recorder page.
+
+1. Open `http://127.0.0.1:5174/dev/meet-recorder/` in desktop Chrome. In a separate Chrome tab on the same device, have the instructor join the configured manual Meet with the expected Google account. Have the second participant join later from a second device or browser profile. Use headphones to check for clean audio.
+2. Click **Enable Capture**, choose the configured Meet tab, enable **Share tab audio**, and allow microphone access. Chrome shows tab sharing while the recorder identifies the missing consent or participant. If the status reports an unexpected participant, check that both test users joined with the configured Google accounts.
+3. Have the other participant join and ask for explicit consent to capture the tab and instructor microphone. Use the recorder’s **Client explicitly agreed** and **Instructor explicitly agreed** buttons to enter each decision for the displayed manual test session. The console helper remains available for testing withdrawal. Verify that **Recording** appears automatically once the API reports `canRecord: true`. Tell the other participant when recording starts.
+4. Have each person speak separately and change something visible in Meet. Have the second participant leave. Verify that the recorder stops and Chrome releases tab sharing. Click **Download WebM** and verify the video and both voices. Download the file before enabling capture again.
+5. Have the second participant rejoin. Verify that recording stays stopped. Click **Enable Capture** and choose the Meet tab again. After recording starts, use **Emergency Stop** or Chrome’s **Stop sharing**. Confirm the indicator clears, capture ends, and any completed footage is available for download.
+6. In separate takes, withdraw one role’s consent with `await meetConsent('client', false)`, admit an unexpected test participant, or block `/api/owner/recording-consent/test` in the recorder tab’s DevTools. Verify that each stops capture and discards the take. Restore the consent, roster, or request before clicking **Enable Capture** for the next test.
+7. With a consent decision missing, enable capture in a fresh Meet call. End the call while the recorder is waiting. Verify that Chrome releases sharing and microphone capture. A WebM becomes available only after a take with recorded data ends normally.
+
+The recorder makes a fresh request about two seconds after each successful check. Each request has a five-second deadline. A successful check expires eight seconds after its request began. Google’s roster propagation and browser scheduling affect observed detection time.
+
+The prototype checks that the selected surface is a browser tab with an audio track. Verify the meeting itself in Chrome’s picker. The recorder spills larger takes to origin-private browser storage. Keep the recorder tab open through upload. Run the automated recorder tests with `npm test -w client`.
+
+### Private local recording storage
+
+Keep the existing Meet, account and consent configuration. Set `RUHMAYA_RECORDING_MONGODB_URI` to a local development MongoDB instance and restart the backend. The default database is `ruhmaya_recordings` and its recording metadata collection is `ruhmaya_recordings`. The manual test still requires development memory mode. A development instance with Booking and verified Google identities can use the assigned instructor’s account at `/dev/meet-recorder/?session=<booking-session-uuid>`. Each party grants its own consent through the existing booked-session API. The manual page uses the existing simulated role IDs.
+
+After a valid stop, wait for **Saved to private recording storage** and select **View saved recording**. The authenticated link supports browser range requests. **Download WebM** saves the same bytes separately. The creating test owner or the currently assigned recording instructor can reopen the saved link while the recording exists. On the server, open the session-prefixed WebM in the configured folder using the service account. Recordings survive server restarts. A sealed upload ticket lasts one hour in the running process. **Retry upload** resends the same file after an interruption. Keep the page open until it succeeds or download before closing.
+
+| Setting | Default or purpose |
+| --- | --- |
+| `RUHMAYA_RECORDING_DIR` | `~/.local/share/ruhmaya/recordings` for the server user. Choose an absolute, service-owned private directory outside the workspace and static roots. |
+| `RUHMAYA_RECORDING_MONGODB_URI`, `RUHMAYA_RECORDING_MONGODB_DATABASE` | Explicit opt-in URI and optional dedicated database name. |
+| `RUHMAYA_RECORDING_MAX_SECONDS`, `RUHMAYA_RECORDING_MAX_BYTES` | 7,200 seconds and 536,870,912 bytes per take. |
+| `RUHMAYA_RECORDING_TOTAL_BYTES`, `RUHMAYA_RECORDING_FREE_BYTES` | 10 GiB directory budget and 256 MiB required free-disk reserve. |
+| `RUHMAYA_RECORDING_RETENTION_DAYS` | Unset keeps valid recordings indefinitely. Positive approved days stamp new files only. Clearing the setting suspends expiration sweeps. Startup and one-minute sweeps reconcile eligible deletions and abandoned partials. |
+| `RUHMAYA_RECORDING_FFPROBE` | Optional managed FFprobe executable. A platform-specific binary is included. The server scans WebM packets and hashes the incoming file. |
+| `VITE_RECORDING_WIDTH`, `VITE_RECORDING_HEIGHT`, `VITE_RECORDING_FPS` | Capture maxima of 1280 × 720 and 15 fps. |
+| `VITE_RECORDING_VIDEO_BPS`, `VITE_RECORDING_AUDIO_BPS`, `VITE_RECORDING_CODEC` | 500,000 and 64,000 bits/s, Opus audio. Auto selects VP9 when the browser reports suitable encoding performance and falls back to VP8. Set `vp8` or `vp9` to request a supported preference. |
+
+At the default 564,000 combined bits/s, 45 minutes corresponds to 190.35 decimal MB before container overhead. The Chromium suite prints measured packet rates, actual bytes, and 45-minute projections for a local-motion scene and a full-screen motion stress case. A browser encoder can exceed its requested bitrate. A hard browser file-size or spool failure discards the incomplete take.
+
+The server uses Linux `flock` and a local filesystem supporting directory locks, fsync and hard links. It permits one writer per directory. Final names are `<session-uuid>_<recording-uuid>.webm`. The directory is mode 0700, files are 0600. A private publishing journal in MongoDB allows recovery between a validated upload and atomic publication. A total-space or reserve failure leaves existing recordings in place. Use one matched database and directory per environment and back them up together.
+
+Chromium retains at most 256 KiB of initial chunks and an 8 MiB application write queue before stopping on backpressure. Larger files use origin-private storage and a disk-backed File for upload and manual download. Browser internals, encoded buffers and temporary swap files consume additional resources. Interrupted uploads retry from byte zero. Discarded takes never start an upload. Origin-private files left by a closed or crashed tab are swept on the next recorder visit. The server verifies a fresh eligibility ticket and observes withdrawal markers, roster failures, conference changes and lease expiry before it authorizes an upload. Sampling cannot detect every intervening roster change. A browser tab capture cannot attest the identity of the shared tab or the origin of uploaded bytes.
+
+For the browser suite, install Playwright Chromium with `npx playwright install chromium --only-shell`. Install a local `mongod` on PATH or set `RUHMAYA_TEST_MONGOD` to its executable. Run `npm run test:meet-recorder:e2e -w client`. The suite starts a disposable database and loopback application servers, exercises Chromium recording and decoding, inspects disk files and metadata, and removes its fixtures.
+
 ## Verification and release
 
 Run `npm run check -w server` and `npm test -w server`. Set `RUHMAYA_TEST_MONGODB_URI` and `BRAINER_TEST_MONGODB_URI` to a disposable replica set to include MongoDB-backed tests. Set `RUHMAYA_BOOKING_TEST_MONGO` to run Booking’s replica-set tests for slot contention and competing intake receipt claims.
