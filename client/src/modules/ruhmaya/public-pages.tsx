@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
+import { validateEnquiryText } from '../../../../server/src/ruhmaya/enquiry-validation.js';
 import { api, ApiError } from './api.js';
+import type { FieldIssue } from './api.js';
 import { useIntakeReceipts } from './intake-receipts.js';
 import type { IntakeReceipt } from './intake-receipts.js';
 import { useNavigation } from './navigation.js';
@@ -7,7 +10,7 @@ import { paths } from './routes.js';
 import type { PageProps } from './routes.js';
 import { clientSignIn, useSessions } from './session.js';
 import type { ClientAccess } from './session.js';
-import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, issue, money, useFormAction, useResource } from './ui.js';
+import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource } from './ui.js';
 
 export type Service = {
   id: string; name: string; description: string | null; amountMinor: number; currency: 'INR';
@@ -16,9 +19,9 @@ export type Service = {
 };
 
 const enquiryFields = [
-  { key: 'name', label: 'Your name', length: 200, autoComplete: 'name' },
+  { key: 'name', label: 'Your name', length: undefined, autoComplete: 'name' },
   { key: 'email', label: 'Email address', length: 254, autoComplete: 'email' },
-  { key: 'areaOfInterest', label: 'Area of interest', length: 200 },
+  { key: 'areaOfInterest', label: 'Area of interest', length: undefined },
   { key: 'message', label: 'Your message', length: 5000 }
 ] as const;
 
@@ -27,9 +30,22 @@ export function EnquiryForm() {
   const [receipt, setReceipt] = useState<string>();
   if (receipt) return <Notice tone="success"><strong>Enquiry received</strong><p>Reference {receipt}</p></Notice>;
   return <form className="rm-form" noValidate onSubmit={event => {
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const body = Object.fromEntries(enquiryFields.map(({ key }) => [key, fields.get(key)]));
+    const issues: FieldIssue[] = [];
+    for (const key of ['name', 'areaOfInterest'] as const) {
+      const result = validateEnquiryText(key, body[key]);
+      if (result.value === undefined) issues.push({ path: key, code: 'custom', message: result.message });
+      else body[key] = result.value;
+    }
+    if (issues.length) {
+      event.preventDefault();
+      flushSync(() => action.setError(new ApiError(400, 'VALIDATION', 'Check the submitted fields.', undefined, issues)));
+      focusValidation(form);
+      return;
+    }
     void action.perform(async signal => {
-      const body = Object.fromEntries(enquiryFields.map(({ key }) => [key, fields.get(key)]));
       const result = await api<{ enquiryId: string; status: 'accepted' }>('/api/public/enquiries', { method: 'POST', body, signal });
       setReceipt(result.enquiryId);
     }, { event });

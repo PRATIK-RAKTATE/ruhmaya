@@ -16,11 +16,17 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), {
       name: 'ruhmaya-browser-routes',
       configureServer(server) {
-        server.middlewares.use((req, _res, next) => {
-          const path = req.url?.split('?')[0] ?? '';
+        server.middlewares.use((req, res, next) => {
+          const url = req.url ?? '';
+          const path = url.split('?')[0];
           if (req.headers.accept?.includes('text/html')) {
+            if (path === '/brainer') {
+              res.writeHead(308, { Location: '/brainer/' + url.slice(path.length) });
+              res.end();
+              return;
+            }
             if (appPage.test(path)) req.url = '/ruhmaya.html';
-            if (path === '/brainer' || path === '/brainer/') req.url = '/index.html';
+            if (path === '/brainer/') req.url = '/index.html';
           }
           next();
         });

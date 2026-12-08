@@ -207,6 +207,59 @@ test('intake and enquiries are saved before failed email and reflection fields a
   await assert.rejects(services.submissions.resolveAccepted({ intakeId, serviceId: 'clarity', receiptToken }), /Access denied/);
 });
 
+test('enquiries reject invalid names and areas of interest with field-specific messages', async t => {
+  const { call, signIn } = await fixture(t);
+  const owner = await signIn('owner');
+  const nameInvalid = 'Enter a name using letters, spaces, hyphens, or apostrophes.';
+  const interestInvalid = 'Enter an area of interest that includes letters and uses common punctuation.';
+  const consecutiveSpaces = 'Multiple consecutive spaces are not allowed';
+  const cases = [
+    [{ name: ' \t\u00a0 ', areaOfInterest: ' \t\n ' }, ['Enter your name.', 'Enter an area of interest.']],
+    [{ name: 'o          m', areaOfInterest: 'N          ashik' }, [consecutiveSpaces, consecutiveSpaces]],
+    [{ name: 'Anne\t\u00a0Marie', areaOfInterest: 'Workshop\u00a0 group session' }, [consecutiveSpaces, consecutiveSpaces]],
+    [{ name: '  Anne Marie', areaOfInterest: 'Group session  ' }, [consecutiveSpaces, consecutiveSpaces]],
+    [{ name: '12345', areaOfInterest: '1242.=======' }, [nameInvalid, interestInvalid]],
+    [{ name: 'Jane@Doe', areaOfInterest: '$232@uued' }, [nameInvalid, interestInvalid]],
+    [{ name: 'Anne2', areaOfInterest: '123 / 456' }, [nameInvalid, interestInvalid]],
+    [{ name: "--’--", areaOfInterest: '?! / &++' }, [nameInvalid, interestInvalid]],
+    [{ name: 'A'.repeat(201), areaOfInterest: 'A'.repeat(201) },
+      ['Name must be 200 characters or fewer.', 'Area of interest must be 200 characters or fewer.']]
+  ] as const;
+  for (const [input, messages] of cases) {
+    const response = await call('/api/public/enquiries', 'POST', { ...validEnquiry, ...input });
+    assert.equal(response.status, 400, JSON.stringify(input));
+    const { error } = await response.json();
+    assert.equal(error.code, 'VALIDATION');
+    assert.deepEqual(error.issues.map(({ path, message }: { path: string; message: string }) => [path, message]), [
+      ['name', messages[0]], ['areaOfInterest', messages[1]]
+    ]);
+  }
+  const records = await (await call('/api/owner/enquiries', 'GET', undefined, owner)).json();
+  assert.deepEqual(records.items, []);
+});
+
+test('enquiries preserve Unicode names and free-text interests with single spaces', async t => {
+  const { call, signIn } = await fixture(t);
+  const owner = await signIn('owner');
+  const cases = [
+    [" Jose\u0301ne\u2011Marie\u00a0O’Connor ", ' Workshop / group session (2026) & Q&A ',
+      'Jose\u0301ne\u2011Marie O’Connor', 'Workshop / group session (2026) & Q&A'],
+    [" आशा 李 D'Arcy-Smith ", ' आत्म-खोज、 1:1 ', "आशा 李 D'Arcy-Smith", 'आत्म-खोज、 1:1'],
+    [" 'Ana ", ' Pricing for 1:1 sessions (under ₹2,000) ', "'Ana", 'Pricing for 1:1 sessions (under ₹2,000)'],
+    [' A ' + 'B'.repeat(198), ' 1:1 ' + 'A'.repeat(196),
+      'A ' + 'B'.repeat(198), '1:1 ' + 'A'.repeat(196)]
+  ];
+  for (const [name, areaOfInterest, savedName, savedInterest] of cases) {
+    const response = await call('/api/public/enquiries', 'POST', { ...validEnquiry, name, areaOfInterest });
+    assert.equal(response.status, 201);
+    const { enquiryId, status } = await response.json();
+    assert.equal(status, 'accepted');
+    const record = await (await call('/api/owner/enquiries/' + enquiryId, 'GET', undefined, owner)).json();
+    assert.equal(record.name, savedName);
+    assert.equal(record.areaOfInterest, savedInterest);
+  }
+});
+
 test('unapproved client access and intake are disabled in the normal host', async t => {
   const { call } = await fixture(t);
   assert.equal((await call('/api/client/clients/' + randomUUID() + '/history')).status, 404);
