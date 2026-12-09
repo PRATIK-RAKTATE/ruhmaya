@@ -53,13 +53,13 @@ type Capture = {
 
 export type RecorderControls = {
   start: HTMLButtonElement; stop: HTMLButtonElement; download: HTMLAnchorElement; status: HTMLElement;
-  storage?: HTMLElement | null; saved?: HTMLAnchorElement | null; retry?: HTMLButtonElement | null;
+  storage?: HTMLElement | null; saved?: HTMLAnchorElement | null; mp4?: HTMLAnchorElement | null; retry?: HTMLButtonElement | null;
 };
 export function mountRecorder(endpoint: string, controls: RecorderControls, options: {
   manualConsent?: { show(view: Eligibility): void; clear(): void };
   updateTitle?: boolean;
 } = {}) {
-  const { start, stop, download, status, storage, saved, retry } = controls;
+  const { start, stop, download, status, storage, saved, mp4, retry } = controls;
   const { manualConsent } = options;
   const listeners = new AbortController();
   const events = { signal: listeners.signal };
@@ -78,6 +78,37 @@ export function mountRecorder(endpoint: string, controls: RecorderControls, opti
   function storageStatus(state: string, message: string) {
     if (storage) { storage.dataset.state = state; storage.textContent = message; }
   }
+  let statusRequest: AbortController | undefined;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  function watchConversion(url: string) {
+    if (disposed) return;
+    const controller = statusRequest = new AbortController();
+    if (saved) { saved.href = url; saved.hidden = false; }
+    async function refresh() {
+      try {
+        const response = await fetch(url + '?status=1', { credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]) });
+        if (!response.ok) throw new Error();
+        const { mimeType, conversionStatus } = await response.json();
+        if (controller.signal.aborted) return;
+        if (mimeType === 'video/mp4') {
+          storageStatus('saved', 'MP4 saved to private recording storage.');
+          if (mp4) { mp4.href = url + '?download=1'; mp4.hidden = false; }
+          return;
+        }
+        if (conversionStatus === 'failed') storageStatus('conversion-failed', 'MP4 conversion failed. The private WebM is saved. The server will retry.');
+        else if (conversionStatus === 'pending') storageStatus('converting', 'WebM saved privately. Preparing MP4…');
+        else { storageStatus('saved', 'WebM saved to private recording storage.'); return; }
+        statusTimer = setTimeout(refresh, conversionStatus === 'failed' ? 30000 : 2000);
+      } catch {
+        if (!controller.signal.aborted) {
+          storageStatus('status-unavailable', 'Upload received. Could not check MP4 status.');
+          statusTimer = setTimeout(refresh, 10000);
+        }
+      }
+    }
+    void refresh();
+  }
   async function upload(capture: Capture) {
     if (!capture.ticket || !file || uploading) return;
     uploading = true;
@@ -86,8 +117,7 @@ export function mountRecorder(endpoint: string, controls: RecorderControls, opti
     storageStatus('uploading', 'Uploading to private recording storage…');
     try {
       await storageRequest(endpoint, capture.ticket, 'PUT', file, capture.durationMs);
-      storageStatus('saved', 'Saved to private recording storage.');
-      if (saved) { saved.href = recordingUrl(endpoint, capture.ticket); saved.hidden = false; }
+      watchConversion(recordingUrl(endpoint, capture.ticket));
     } catch (e) {
       storageStatus('failed', (e instanceof Error ? e.message : 'Upload failed.') + ' Your download is available.');
       if (retry) retry.hidden = false;
@@ -115,6 +145,9 @@ export function mountRecorder(endpoint: string, controls: RecorderControls, opti
   }
 
   function clearDownload() {
+    statusRequest?.abort();
+    clearTimeout(statusTimer);
+    if (mp4) { mp4.hidden = true; mp4.removeAttribute('href'); }
     if (retry) retry.hidden = true;
     if (saved) { saved.hidden = true; saved.removeAttribute('href'); }
     if (retained) void retained.spool.dispose().catch(() => {});

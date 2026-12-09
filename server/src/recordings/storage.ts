@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { link, lstat, mkdir, open, readdir, realpath, statfs, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, realpath, rename, statfs, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,13 @@ import { missing, Problem } from '../ruhmaya/http.js';
 import { Records } from '../ruhmaya/records.js';
 import type { RecordBase } from '../ruhmaya/records.js';
 import type { ConsentScope } from '../recording-consent/store.js';
-import { inspectWebM } from './media.js';
+import { convertMp4, inspectWebM } from './media.js';
 
 interface Metadata extends RecordBase, ConsentScope {
-  ownerId: string; manual: boolean; relativePath: string; size: number; durationMs: number; mimeType: 'video/webm';
+  ownerId: string; manual: boolean; relativePath: string; size: number; durationMs: number; mimeType: 'video/webm' | 'video/mp4';
+  sourceSize?: number; sourceChecksum?: string;
+  conversionStatus?: 'pending' | 'failed' | 'complete'; retryAt?: number | null;
+  videoCodec?: 'h264'; audioCodec?: 'aac'; width?: number; height?: number;
   checksum: string; startedAt: Date; endedAt: Date; retentionExpiry: Date | null;
   storageStatus: 'publishing' | 'saved' | 'expiring';
 }
@@ -26,13 +29,14 @@ const capacity = () => new Problem(507, 'STORAGE_FULL', 'Private recording stora
 const tooLarge = () => new Problem(413, 'RECORDING_LIMIT', 'This recording exceeds a configured storage limit.');
 const uuidPattern = '[a-f0-9-]{36}';
 const partial = new RegExp('^' + uuidPattern + '\\.part$');
-const validName = new RegExp('^' + uuidPattern + '_' + uuidPattern + '\\.webm$');
+const conversionPart = new RegExp('^' + uuidPattern + '\\.mp4\\.part$');
+const validName = new RegExp('^' + uuidPattern + '_' + uuidPattern + '\\.(?:webm|mp4)$');
 const workspace = fileURLToPath(new URL('../../../', import.meta.url));
 export function recordingConfig(env: NodeJS.ProcessEnv) {
   const number = (key: string, fallback: number) => z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).parse(env['RUHMAYA_RECORDING_' + key] || fallback);
   const dir = env.RUHMAYA_RECORDING_DIR || join(homedir(), '.local/share/ruhmaya/recordings');
   if (!isAbsolute(dir) || relative(workspace, dir).split('/')[0] !== '..' || relative(dir, workspace).split('/')[0] !== '..') throw new Error('Choose a private recording directory outside the workspace.');
-  return { dir: resolve(dir), maxBytes: number('MAX_BYTES', 512 * 1024 ** 2), total: number('TOTAL_BYTES', 10 * 1024 ** 3),
+  return { encoder: env.RUHMAYA_RECORDING_FFMPEG || 'ffmpeg', dir: resolve(dir), maxBytes: number('MAX_BYTES', 512 * 1024 ** 2), total: number('TOTAL_BYTES', 10 * 1024 ** 3),
     reserve: number('FREE_BYTES', 256 * 1024 ** 2), duration: number('MAX_SECONDS', 7200) * 1000,
     retention: env.RUHMAYA_RECORDING_RETENTION_DAYS ? number('RETENTION_DAYS', 1) * 86400000 : null,
     binary: env.RUHMAYA_RECORDING_FFPROBE || undefined };
@@ -59,10 +63,18 @@ export async function openRecordingStorage(env: NodeJS.ProcessEnv, publicRoots: 
 export class RecordingStorage {
   private table;
   private directory?: FileHandle;
-  // One writer/maintenance operation per private directory in the development server.
+  private worker?: Promise<void>;
+  private readonly shutdown = new AbortController();
+  private converting?: string;
+  private outputBudget = 0;
+  private uploadEpoch = 0;
+  // Serialize uploads and journal maintenance. One encoder can run alongside an upload.
   private busy = false;
   constructor(readonly config: ReturnType<typeof recordingConfig>, records: Records) {
-    this.table = records.table<Metadata>('recordings', [{ key: { sessionId: 1, checksum: 1 }, unique: true }]);
+    this.table = records.table<Metadata>('recordings', [
+      { key: { sessionId: 1, checksum: 1 }, unique: true },
+      { key: { sessionId: 1, sourceChecksum: 1 }, unique: true, partialFilterExpression: { sourceChecksum: { $type: 'string' } } }
+    ]);
   }
   async initialize() {
     await mkdir(this.config.dir, { recursive: true, mode: 0o700 });
@@ -80,6 +92,8 @@ export class RecordingStorage {
     } catch (e) { await handle.close(); this.directory = undefined; throw e; }
   }
   async close() {
+    this.shutdown.abort();
+    await this.worker;
     await this.directory?.close();
     this.directory = undefined;
   }
@@ -102,35 +116,120 @@ export class RecordingStorage {
     await this.table.update(row._id, { storageStatus: 'saved' });
     await unlinkIfPresent(part);
   }
+  private async space() {
+    const disk = await statfs(this.config.dir);
+    let used = 0;
+    for (const name of await readdir(this.config.dir)) {
+      try { used += (await lstat(join(this.config.dir, name))).size; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+    return Math.min(this.config.total - used, disk.bavail * disk.bsize - this.config.reserve);
+  }
+
+  private startConversions() {
+    if (this.worker || this.busy || this.shutdown.signal.aborted) return;
+    this.worker = this.convertPending().catch(() => logger.error({ event: 'recording_conversion_worker_failed' }))
+      .finally(() => { this.worker = undefined; });
+  }
+
+  private async convertPending() {
+    while (!this.busy && !this.shutdown.signal.aborted) {
+      const [row] = await this.table.list({ storageStatus: 'saved', conversionStatus: 'pending' }, undefined, 1);
+      if (!row || this.busy || this.shutdown.signal.aborted) return;
+      if (this.config.retention && row.retentionExpiry && row.retentionExpiry.getTime() <= Date.now()) return;
+      if (!validName.test(row.relativePath) || row.relativePath !== row.sessionId + '_' + row._id + '.webm') throw missing();
+      const source = join(this.config.dir, row.relativePath);
+      const name = row.sessionId + '_' + row._id + '.mp4';
+      const part = join(this.config.dir, row._id + '.mp4.part');
+      const epoch = this.uploadEpoch;
+      // Cover the encoder's peak video/audio rates, VBV buffer and container overhead.
+      const outputLimit = Math.ceil(row.durationMs * 550 + 2 * 1024 ** 2);
+      const budget = Math.min(outputLimit, this.config.maxBytes, await this.space());
+      // If an upload started during the capacity check, recalculate after it finishes.
+      if (this.busy || this.shutdown.signal.aborted) return;
+      if (epoch !== this.uploadEpoch) continue;
+      this.converting = row._id;
+      this.outputBudget = budget;
+      try {
+        if (budget <= 0) throw capacity();
+        await (await open(part, 'wx', 0o600)).close();
+        const media = await convertMp4(source, part, this.config.encoder, budget, this.shutdown.signal, this.config.binary);
+        const file = await open(part, 'r');
+        const checksum = createHash('sha256');
+        let size;
+        try {
+          size = (await file.stat()).size;
+          if (!size || size > budget) throw capacity();
+          for await (const chunk of file.createReadStream({ autoClose: false })) checksum.update(chunk);
+          await file.sync();
+        } finally { await file.close(); }
+        await rename(part, join(this.config.dir, name));
+        await this.directory!.sync();
+        const saved = await this.table.update(row._id, {
+          relativePath: name, mimeType: 'video/mp4', size, checksum: checksum.digest('hex'), durationMs: media.durationMs,
+          conversionStatus: 'complete', retryAt: null, videoCodec: 'h264', audioCodec: 'aac', width: media.width, height: media.height
+        }, { relativePath: row.relativePath, storageStatus: 'saved' });
+        if (saved) await unlinkIfPresent(source);
+      } catch {
+        if (this.shutdown.signal.aborted) return;
+        // A write acknowledgement can be lost. Never roll a committed MP4 back to WebM.
+        await this.table.update(row._id, { conversionStatus: 'failed', retryAt: Date.now() + 600000 },
+          { relativePath: row.relativePath, storageStatus: 'saved' });
+        logger.warn({ event: 'recording_mp4_conversion_failed' });
+      } finally {
+        try { await unlinkIfPresent(part); }
+        finally { this.outputBudget = 0; this.converting = undefined; }
+      }
+    }
+  }
+
   async cleanup() {
     if (this.busy) return;
     this.busy = true;
     try {
       // Recover a crash between the database journal and the atomic hard link.
       for (const name of await readdir(this.config.dir)) {
+        if (conversionPart.test(name)) {
+          if (name !== this.converting + '.mp4.part') await unlinkIfPresent(join(this.config.dir, name));
+          continue;
+        }
         if (!partial.test(name)) continue;
         const row = await this.table.get(name.slice(0, -5));
         if (row?.storageStatus === 'publishing') await this.publish(row);
         else await unlinkIfPresent(join(this.config.dir, name));
       }
-      if (!this.config.retention) return;
       for (const name of await readdir(this.config.dir)) {
         if (!validName.test(name)) continue;
-        const id = name.slice(37, -5);
+        const id = name.slice(37, name.lastIndexOf('.'));
+        if (id === this.converting) continue;
         const row = await this.table.get(id);
-        if (row?.relativePath === name && row.retentionExpiry && row.retentionExpiry.getTime() <= Date.now()) {
+        // Reconcile a crash on either side of the MP4 metadata switch.
+        if (row?.storageStatus === 'saved' && row.conversionStatus && validName.test(row.relativePath) && row.relativePath !== name &&
+            name.startsWith(row.sessionId + '_' + row._id + '.')) {
+          const current = await lstat(join(this.config.dir, row.relativePath)).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          if (current?.isFile() && current.size === row.size) await unlinkIfPresent(join(this.config.dir, name));
+        }
+        if (row?.conversionStatus === 'failed' && row.relativePath === name && (row.retryAt ?? 0) <= Date.now()) {
+          await this.table.update(id, { conversionStatus: 'pending' });
+        }
+        if (this.config.retention && row?.relativePath === name && row.retentionExpiry && row.retentionExpiry.getTime() <= Date.now()) {
           await this.table.update(id, { storageStatus: 'expiring' });
-          await unlinkIfPresent(join(this.config.dir, name));
-          await this.table.remove(id);
         }
       }
+      if (!this.config.retention) return;
       for (const row of await this.table.list({ storageStatus: 'expiring' })) {
         if (validName.test(row.relativePath)) {
           await unlinkIfPresent(join(this.config.dir, row.relativePath));
+          if (row.conversionStatus) {
+            const otherFormat = row.relativePath.endsWith('.mp4') ? '.webm' : '.mp4';
+            await unlinkIfPresent(join(this.config.dir, row.relativePath.replace(/\.(webm|mp4)$/, otherFormat)));
+          }
           await this.table.remove(row._id);
         }
       }
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.startConversions(); }
   }
   async save(req: Request, id: string, scope: ConsentScope, owner: string, start: number, end: number, manual: boolean, verify: () => Promise<void>) {
     const size = Number(req.get('content-length'));
@@ -140,23 +239,21 @@ export class RecordingStorage {
         durationMs > this.config.duration + 1000 || durationMs > end - start + 1000) throw tooLarge();
     if (this.busy) throw new Problem(503, 'STORAGE_BUSY', 'Storage is busy. Retry the upload.');
     this.busy = true;
+    this.uploadEpoch++;
     const part = join(this.config.dir, id + '.part');
     const timeout = setTimeout(() => req.destroy(), 300000).unref();
     let removePart = false;
     try {
       const prior = await this.table.get(id);
       if (prior) {
-        if (prior.ownerId === owner && prior.storageStatus === 'saved' && prior.size === size) {
+        if (prior.ownerId === owner && prior.storageStatus === 'saved' && (prior.sourceSize ?? prior.size) === size) {
           const hash = createHash('sha256');
           for await (const chunk of req) hash.update(chunk);
-          if (hash.digest('hex') === prior.checksum) return prior;
+          if (hash.digest('hex') === (prior.sourceChecksum ?? prior.checksum)) return prior;
         }
         throw new Problem(409, 'DUPLICATE', 'This recording has already been submitted.');
       }
-      const disk = await statfs(this.config.dir);
-      let used = 0;
-      for (const name of await readdir(this.config.dir)) used += (await lstat(join(this.config.dir, name))).size;
-      if (size + used > this.config.total || disk.bavail * disk.bsize < size + this.config.reserve) throw capacity();
+      if (size + Math.max(0, this.outputBudget) > await this.space()) throw capacity();
       const file = await open(part, 'wx', 0o600);
       removePart = true;
       const hash = createHash('sha256');
@@ -175,9 +272,10 @@ export class RecordingStorage {
       if (media.durationMs > this.config.duration + 150 || media.durationMs > end - start + 1000 ||
           Math.abs(media.durationMs - durationMs) > Math.max(2000, durationMs * 0.02)) throw tooLarge();
       await verify();
+      const sourceChecksum = hash.digest('hex');
       const row: Metadata = { ...scope, manual, _id: id, createdAt: Date.now(), ownerId: owner, relativePath: scope.sessionId + '_' + id + '.webm',
         startedAt: new Date(end - media.durationMs), endedAt: new Date(end), durationMs: media.durationMs, size, mimeType: 'video/webm',
-        checksum: hash.digest('hex'), storageStatus: 'publishing', retentionExpiry: this.config.retention ? new Date(end + this.config.retention) : null };
+        checksum: sourceChecksum, sourceChecksum, sourceSize: size, conversionStatus: 'pending', storageStatus: 'publishing', retentionExpiry: this.config.retention ? new Date(end + this.config.retention) : null };
       // An ambiguous Mongo write can have committed. Leave its synced part
       // for journal reconciliation instead of deleting a possibly valid take.
       await this.directory?.sync();
@@ -194,7 +292,7 @@ export class RecordingStorage {
     } finally {
       clearTimeout(timeout);
       try { if (removePart) await unlinkIfPresent(part); }
-      finally { this.busy = false; }
+      finally { this.busy = false; this.startConversions(); }
     }
   }
 }

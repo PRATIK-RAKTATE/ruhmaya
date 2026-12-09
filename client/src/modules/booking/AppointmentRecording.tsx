@@ -47,6 +47,7 @@ function CapturePanel({ sessionId }: { sessionId: string }) {
       download: root.querySelector<HTMLAnchorElement>('[data-recorder="download"]')!,
       status: root.querySelector<HTMLElement>('[data-recorder="status"]')!,
       storage: root.querySelector<HTMLElement>('[data-recorder="storage-status"]'),
+      mp4: root.querySelector<HTMLAnchorElement>('[data-recorder="download-mp4"]'),
       saved: root.querySelector<HTMLAnchorElement>('[data-recorder="stored"]'),
       retry: root.querySelector<HTMLButtonElement>('[data-recorder="retry"]')
     });
@@ -61,6 +62,7 @@ function CapturePanel({ sessionId }: { sessionId: string }) {
     <p role="status" data-recorder="storage-status"/>
     <div className="booking-actions">
       <a className="booking-link" data-recorder="stored" target="_blank" rel="noreferrer" hidden>View saved recording</a>
+      <a className="booking-link" data-recorder="download-mp4" hidden>Download MP4</a>
       <button type="button" className="rm-action rm-action--secondary" data-recorder="retry" hidden>Retry upload</button>
       <a className="booking-link" data-recorder="download" hidden>Download WebM</a>
     </div>

@@ -12,6 +12,7 @@ export function setupRecorder() {
     download: document.querySelector<HTMLAnchorElement>('#download')!,
     status: document.querySelector<HTMLElement>('#status')!,
     storage: document.querySelector<HTMLElement>('#storage-status'),
+    mp4: document.querySelector<HTMLAnchorElement>('#download-mp4'),
     saved: document.querySelector<HTMLAnchorElement>('#stored'),
     retry: document.querySelector<HTMLButtonElement>('#retry')
   }, { manualConsent: manual ? setupManualConsent(endpoint) : undefined, updateTitle: true });

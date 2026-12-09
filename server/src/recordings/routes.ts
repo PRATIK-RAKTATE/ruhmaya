@@ -58,9 +58,30 @@ export function mountRecordingRoutes(router: Router, path: string, storage: Reco
   });
   router.get(upload, async (req, res) => {
     const ctx: Context = res.locals.recordingContext;
-    const row = await storage!.read(uuid.parse(req.params.id), ctx.actor);
-    if (manual !== row.manual || (!manual && (row.sessionId !== ctx.scope.sessionId ||
-        row.clientId !== ctx.scope.clientId || row.assignmentId !== ctx.scope.assignmentId || row.instructorId !== ctx.scope.instructorId))) throw missing();
-    res.set('X-Content-Type-Options', 'nosniff').type(row.mimeType).sendFile(row.relativePath, { root: storage!.config.dir });
+    const id = uuid.parse(req.params.id);
+    async function authorizedFile() {
+      const row = await storage!.read(id, ctx.actor);
+      if (manual !== row.manual || (!manual && (row.sessionId !== ctx.scope.sessionId ||
+          row.clientId !== ctx.scope.clientId || row.assignmentId !== ctx.scope.assignmentId || row.instructorId !== ctx.scope.instructorId))) throw missing();
+      return row;
+    }
+    let row = await authorizedFile();
+    if (req.query.status === '1') {
+      res.json({ mimeType: row.mimeType, conversionStatus: row.conversionStatus ?? null });
+      return;
+    }
+    const send = async () => {
+      if (req.query.download === '1') res.attachment(row.relativePath);
+      res.set('X-Content-Type-Options', 'nosniff').type(row.mimeType);
+      await new Promise<void>((ok, fail) => res.sendFile(row.relativePath, { root: storage!.config.dir }, error => error ? fail(error) : ok()));
+    };
+    try { await send(); }
+    catch (error) {
+      // The worker can promote the file after metadata lookup and before sendFile opens it.
+      if (res.headersSent || (error as NodeJS.ErrnoException).code !== 'ENOENT' || !row.conversionStatus || row.mimeType !== 'video/webm') throw error;
+      row = await authorizedFile();
+      if (row.mimeType !== 'video/mp4') throw error;
+      await send();
+    }
   });
 }
