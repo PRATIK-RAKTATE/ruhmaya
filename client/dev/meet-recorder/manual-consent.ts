@@ -1,9 +1,8 @@
-import type { Eligibility } from './eligibility.ts';
-import { consentEndpoint } from './storage.ts';
+import type { Eligibility } from '../../src/modules/recording/eligibility.ts';
 
-export function setupManualConsent() {
+export function setupManualConsent(endpoint: string) {
   const panel = document.querySelector<HTMLFieldSetElement>('#manual-consent');
-  if (!panel || consentEndpoint() !== '/api/owner/recording-consent/test') return;
+  if (!panel) return;
   const session = panel.querySelector<HTMLElement>('#consent-session')!;
   const error = panel.querySelector<HTMLElement>('#consent-error')!;
   const roles = ['client', 'instructor'] as const;
@@ -17,7 +16,7 @@ export function setupManualConsent() {
       panel.disabled = true;
       error.textContent = '';
       try {
-        const response = await fetch(consentEndpoint() + '/' + role, {
+        const response = await fetch(endpoint + '/' + role, {
           method: 'PUT', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(7000),
           headers: { 'Content-Type': 'application/json', 'X-Recording-Consent-Session': view.sessionId },
           body: JSON.stringify({ consent: true })

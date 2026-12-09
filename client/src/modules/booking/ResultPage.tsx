@@ -3,6 +3,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Action } from '../ruhmaya/ui.js';
 import type { ApiRequest, Amount, Appointment, BookingIntegration, NextAction, PurchaseResult } from './contracts.js';
+import { AppointmentRecording } from './AppointmentRecording.js';
 import { SessionChange } from './SessionChange.js';
 import {
   bookingPaths, clientApi, encoded, errorMessage, invalidateBookingReads, localTime, money, safeHttps,
@@ -189,6 +190,8 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
           });
         }}>{command.busy ? 'Checking…' : 'Check joining details'}</Action>}
     </div>}
+    {active && (meeting?.meetStatus ?? session.meetStatus) === 'ready' && joinUrl &&
+      <AppointmentRecording sessionId={session.sessionId} role="client" request={request}/>}
     <Banner error={meetingError ? errorMessage(meetingError) : undefined}/>
     <SessionChange session={session} sessionCount={result.service.sessionCount} api={clientApi}
       request={request} onChanged={onChanged}/>

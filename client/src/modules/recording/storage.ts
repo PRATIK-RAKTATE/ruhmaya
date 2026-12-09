@@ -1,13 +1,11 @@
-export function consentEndpoint() {
-  const session = new URLSearchParams(window.location?.search).get('session');
-  return session === null ? '/api/owner/recording-consent/test' :
-    '/api/owner/recording-consent/sessions/' + encodeURIComponent(session) + '/recorder';
-}
+export const bookedConsentEndpoint = (sessionId: string, audience: 'client' | 'owner') =>
+  `/api/${audience}/recording-consent/sessions/${encodeURIComponent(sessionId)}` as const;
+export const bookedRecorderEndpoint = (sessionId: string) => bookedConsentEndpoint(sessionId, 'owner') + '/recorder';
 export type StorageGrant = { ticket?: string; maxBytes: number; maxDuration: number };
-export const recordingUrl = (ticket: string) => consentEndpoint() + '/recordings/' + encodeURIComponent(ticket);
+export const recordingUrl = (endpoint: string, ticket: string) => endpoint + '/recordings/' + encodeURIComponent(ticket);
 
-export async function storageRequest(ticket: string, method: 'POST' | 'PUT' | 'DELETE', body?: Blob, durationMs?: number) {
-  const url = recordingUrl(ticket) + (method === 'POST' ? '/seal' : '');
+export async function storageRequest(endpoint: string, ticket: string, method: 'POST' | 'PUT' | 'DELETE', body?: Blob, durationMs?: number) {
+  const url = recordingUrl(endpoint, ticket) + (method === 'POST' ? '/seal' : '');
   const response = await fetch(url, { method, body, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     signal: AbortSignal.timeout(method === 'PUT' ? 300000 : 7000),
     headers: body ? { 'Content-Type': 'video/webm', 'X-Recording-Duration-Ms': String(durationMs) } : undefined });

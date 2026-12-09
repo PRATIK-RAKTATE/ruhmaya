@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
-import { eligibilityMaxAgeMs, pollIntervalMs, requestTimeoutMs } from '../dev/meet-recorder/eligibility.ts';
+import { eligibilityMaxAgeMs, pollIntervalMs, requestTimeoutMs } from '../src/modules/recording/eligibility.ts';
 import { setupRecorder } from '../dev/meet-recorder/recorder.ts';
 
 const granted = { status: 'granted', grantedAt: 100, withdrawnAt: null };
@@ -35,13 +35,14 @@ function replaceGlobal(t, name, value) {
   });
 }
 
-function recorderPage(t, { pendingMicrophone = false } = {}) {
+function recorderPage(t, { pendingMicrophone = false, sessionId } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const controls = new Map(['#start', '#stop', '#status', '#download'].map(id => [id, Object.assign(new EventTarget(), {
     disabled: true, hidden: true, dataset: {}, removeAttribute(name) { delete this[name]; }
   })]));
   const document = Object.assign(new EventTarget(), { querySelector: id => controls.get(id) });
-  const window = Object.assign(new EventTarget(), { isSecureContext: true });
+  const window = Object.assign(new EventTarget(), { isSecureContext: true,
+    location: { search: sessionId ? '?session=' + encodeURIComponent(sessionId) : '' } });
   const tracks = [];
   const recorders = [];
   const requests = [];
@@ -119,7 +120,7 @@ function recorderPage(t, { pendingMicrophone = false } = {}) {
     // Deliberately allow replies after abort to exercise the recorder's stale-response guards.
     requests.push({ url, options, reject, reply: (body, status = 200) => resolve(Response.json(body, { status })) });
   }));
-  setupRecorder();
+  const unmount = setupRecorder();
 
   async function click(id) {
     const control = controls.get(id);
@@ -134,7 +135,7 @@ function recorderPage(t, { pendingMicrophone = false } = {}) {
   }
 
   return {
-    controls, document, window, tracks, recorders, requests, click, tick,
+    controls, document, window, tracks, recorders, requests, click, tick, unmount,
     get promptCount() { return [displayPrompts, microphonePrompts]; },
     grantMicrophone: () => grantMicrophone(),
     get status() { return controls.get('#status').textContent; },
@@ -260,6 +261,18 @@ test('enabling capture after the conference ended immediately releases it', asyn
   assert.equal(page.recorders.length, 0);
 });
 
+test('a booked appointment waits for its Meet to open and requires a private storage ticket before starting', async t => {
+  const page = recorderPage(t, { sessionId: eligible.sessionId });
+  await page.click('#start');
+  assert.equal(page.requests[0].url, '/api/owner/recording-consent/sessions/' + eligible.sessionId + '/recorder');
+  await reply(page, ended);
+  assert.match(page.status, /Waiting for the Meet call to start/);
+  await page.tick();
+  await reply(page, eligible);
+  assertStopped(page, /storage could not authorize/, false, 'error');
+  assert.equal(page.recorders.length, 0);
+});
+
 test('eligibility arriving during the microphone prompt starts recording once the microphone is granted', async t => {
   const page = recorderPage(t, { pendingMicrophone: true });
   await page.click('#start');
@@ -361,4 +374,19 @@ test('emergency Stop during a permission prompt releases tracks granted after ca
   await flush();
   assertStopped(page, /Capture stopped/, false);
   assert.equal(page.requests[0].options.signal.aborted, true);
+});
+
+test('unmounting releases capture and ignores a late microphone grant and eligibility response', async t => {
+  const page = recorderPage(t, { pendingMicrophone: true });
+  await page.click('#start');
+  page.unmount();
+  page.grantMicrophone();
+  await reply(page, eligible);
+  assert.equal(page.recorders.length, 0);
+  assert.ok(page.tracks.every(track => track.readyState === 'ended'));
+  const reads = page.requests.length;
+  await page.tick();
+  assert.equal(page.requests.length, reads);
+  page.controls.get('#start').dispatchEvent(new Event('click'));
+  assert.deepEqual(page.promptCount, [1, 1]);
 });

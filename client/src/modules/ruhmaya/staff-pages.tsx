@@ -65,6 +65,9 @@ export function StaffPage() {
         {navigation.available(paths.ownerSchedule) && <ActionLink href={paths.ownerSchedule} tone="secondary">Schedule</ActionLink>}
         <ActionLink href={paths.brainer} tone="secondary">Brainer console</ActionLink>
       </div></Panel>}
+      {staff.account.role === 'instructor' && navigation.available(paths.ownerBookings) && <Panel title="Appointments">
+        <ActionLink href={paths.ownerBookings}>View bookings</ActionLink>
+      </Panel>}
       <Panel title="Open client history">
         <form className="rm-form" onSubmit={event => {
           event.preventDefault();

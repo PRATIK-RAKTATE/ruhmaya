@@ -105,11 +105,16 @@ export function createRecordingConsentFeature(
     return { scope, session, principal };
   }
 
+  function recorderContext({ principal, scope, session }: Awaited<ReturnType<typeof target>>) {
+    if (scope && session.status === 'confirmed' && principal.kind === 'staff' &&
+        principal.role === 'instructor' && principal.id === scope.instructorId) return { actor: principal.id, scope };
+  }
+
   async function consentStatus(current: Awaited<ReturnType<typeof target>>) {
     const { principal, scope, session } = current;
     let record = scope ? await store.read(scope) : null;
     if (!scope || !bothGranted(record) || session.status !== 'confirmed' || !readRecordingRoster) {
-      return statusView(session.sessionId, record, null);
+      return { ...statusView(session.sessionId, record, null), recorderAvailable: !!storage && !!readRecordingRoster && !!recorderContext(current) };
     }
 
     let roster = await availableRoster(() => readRecordingRoster(principal, session.sessionId));
@@ -119,7 +124,7 @@ export function createRecordingConsentFeature(
     record = latest.scope ? await store.read(latest.scope) : null;
     if (latest.scope?.assignmentId !== scope.assignmentId || latest.session.revision !== session.revision ||
       latest.session.status !== 'confirmed') roster = null;
-    return statusView(session.sessionId, record, roster);
+    return { ...statusView(session.sessionId, record, roster), recorderAvailable: !!storage && !!recorderContext(latest) };
   }
 
   function consentRole(principal: DirectPrincipal, scope: ConsentScope) {
@@ -145,10 +150,9 @@ export function createRecordingConsentFeature(
   });
   if (storage && readRecordingRoster) {
     mountRecordingRoutes(router, path + '/recorder', storage, async req => {
-      const current = await target(host.principal(req), uuid.parse(req.params.sessionId));
-      if (!current.scope || current.session.status !== 'confirmed' || current.principal.kind !== 'staff' ||
-          current.principal.role !== 'instructor' || current.principal.id !== current.scope.instructorId) throw forbidden();
-      return { actor: current.principal.id, scope: current.scope };
+      const context = recorderContext(await target(host.principal(req), uuid.parse(req.params.sessionId)));
+      if (!context) throw forbidden();
+      return context;
     }, async (req, { scope }) => {
       const principal = host.principal(req);
       const before = await target(principal, scope.sessionId);

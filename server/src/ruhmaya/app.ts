@@ -148,7 +148,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     if (booking) features.push(booking.feature);
     const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking, googleAccounts?.readParticipants);
     if (meetPresence) features.push(meetPresence);
-    const local = env.NODE_ENV === 'development' && meetPresence && (booking || meetPresence.readManualRecordingRoster)
+    const local = meetPresence && (booking || (env.NODE_ENV === 'development' && meetPresence.readManualRecordingRoster))
       ? await openRecordingStorage(env, [applicationDirectory, ...(options.assetsDirectory ? [options.assetsDirectory] : [])])
         .catch(() => { logger.error({ event: 'private_recording_storage_unavailable' }); return undefined; }) : undefined;
     if (local) features.push({ close: local.close });

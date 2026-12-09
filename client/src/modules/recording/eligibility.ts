@@ -1,5 +1,4 @@
 import type { StorageGrant } from './storage.ts';
-import { consentEndpoint } from './storage.ts';
 export const pollIntervalMs = 2_000;
 export const requestTimeoutMs = 5_000;
 export const eligibilityMaxAgeMs = 8_000;
@@ -62,6 +61,7 @@ function waitingMessage(status: Eligibility) {
     if (!status.instructorConnected) return consent + ' The instructor is absent.';
     return consent;
   }
+  if (!status.conferenceId) return 'Waiting for the Meet call to start.';
   const role = status.clientConnected ? 'instructor' : 'client';
   return `Waiting for the ${role} to join with their configured Google account.`;
 }
@@ -71,11 +71,12 @@ function expired(since: number, limit: number) {
   return age < 0 || age >= limit;
 }
 
-export function monitorEligibility({ onEligible, onWaiting, onStop }: {
+export function monitorEligibility(endpoint: string, { onEligible, onWaiting, onStop }: {
   onEligible: () => void;
   onWaiting: (message: string, status: Eligibility) => void;
   onStop: (message: string, state: StopState) => void;
 }) {
+  const booked = endpoint.endsWith('/recorder');
   let previous: Eligibility | undefined;
   let checkedSince: number | undefined;
   let request: AbortController | undefined;
@@ -109,7 +110,7 @@ export function monitorEligibility({ onEligible, onWaiting, onStop }: {
 
   function verify(status: Eligibility) {
     if (previous && previous.sessionId !== status.sessionId) {
-      end('The development test session changed.');
+      end(booked ? 'The appointment changed.' : 'The development test session changed.');
     } else if (previous && (withdrew(previous.client, status.client) || withdrew(previous.instructor, status.instructor) ||
         (previous.canRecord && !bothGranted(status)))) {
       end('Recording consent was withdrawn.', 'discarded');
@@ -118,10 +119,12 @@ export function monitorEligibility({ onEligible, onWaiting, onStop }: {
     } else if (previous?.canRecord && status.hasUnexpectedParticipant) {
       end('An unexpected participant joined the Meet call.', 'discarded');
     } else if (!status.conferenceId) {
+      if (booked && !previous?.conferenceId) return;
       end(previous ? 'The Meet call ended. Capture stopped.' : 'No active test Meet call. Join the configured Meet call before enabling capture.', 'stopped');
-    } else if (previous && previous.conferenceId !== status.conferenceId) {
+    } else if (previous?.conferenceId && previous.conferenceId !== status.conferenceId) {
       end('The active Meet conference changed.', 'discarded');
     } else if (!status.clientConnected && !status.instructorConnected && !status.hasUnexpectedParticipant) {
+      if (booked && !previous?.clientConnected && !previous?.instructorConnected) return;
       end('No one is connected to the Meet call. Capture stopped.', 'stopped');
     } else if (previous?.canRecord && !status.canRecord) {
       const role = status.clientConnected ? 'instructor' : 'client';
@@ -138,12 +141,12 @@ export function monitorEligibility({ onEligible, onWaiting, onStop }: {
     requestTimer = setTimeout(timeout, requestTimeoutMs);
 
     try {
-      const response = await fetch(consentEndpoint(), { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Recording-Ticket': previous?.storage?.ticket ?? 'new' }, redirect: 'error', signal: request.signal });
+      const response = await fetch(endpoint, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Recording-Ticket': previous?.storage?.ticket ?? 'new' }, redirect: 'error', signal: request.signal });
       if (response.status === 401 || response.status === 403) {
-        end(consentEndpoint().endsWith('/test') ? 'Sign in as the development test owner to verify eligibility.' : 'Sign in as the assigned instructor to verify eligibility.');
+        end(endpoint.endsWith('/test') ? 'Sign in as the development test owner to verify eligibility.' : 'Sign in as the assigned instructor to verify eligibility.');
         return;
       }
-      if (response.status === 404) return end('The development recording consent endpoint is unavailable. Check the test server configuration.');
+      if (response.status === 404) return end('Recording is unavailable for this session. Check the recording configuration.');
       if (!response.ok) throw new Error('Eligibility request failed.');
       const status = readEligibility(await response.json());
       if (!checkExpiry()) return;
@@ -151,6 +154,7 @@ export function monitorEligibility({ onEligible, onWaiting, onStop }: {
       verify(status);
       if (stopped) return;
 
+      if (booked && status.canRecord && !status.storage?.ticket) return end('Private recording storage could not authorize this take.');
       if (previous?.storage?.ticket && status.storage?.ticket !== previous.storage.ticket) return end('Server recording eligibility expired.');
       const wasEligible = previous?.canRecord;
       previous = status;

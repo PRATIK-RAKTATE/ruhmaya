@@ -116,3 +116,9 @@
 @media (prefers-reduced-motion: reduce) {
   .ruhmaya-booking *, .ruhmaya-booking *::before, .ruhmaya-booking *::after { transition: none; scroll-behavior: auto; }
 }
+
+.booking-recording { border-top: 1px solid var(--line); padding-top: 14px; }
+.booking-recording [hidden], .booking-recording p:empty { display: none; }
+.booking-recording [data-state="recording"], .booking-recording [data-state="error"],
+.booking-recording [data-state="discarded"], .booking-recording [data-state="failed"] { color: #992e2a; font-weight: 650; }
+.booking-recording [data-state="saved"] { color: #215e43; font-weight: 650; }

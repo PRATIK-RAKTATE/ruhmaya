@@ -10,7 +10,7 @@ import { mkdtemp, readdir, rm, stat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { createServer as viteServer } from 'vite';
+import { build, createServer as viteServer } from 'vite';
 import { createMongoBookingStore } from '../../../server/src/booking/store.ts';
 import { configureRuhmaya } from '../../../server/test/fixtures/ruhmaya-deployment.mjs';
 import { createRuhmayaApp } from '../../../server/src/ruhmaya/app.ts';
@@ -20,10 +20,10 @@ import { installSyntheticMedia, inspectDownload } from './recorder-media.mjs';
 const consentPath = '/api/owner/recording-consent/test';
 const password = 'isolated browser fixture password';
 let browser, mongo;
-before(async () => { mongo = await disposableMongo(); browser = await chromium.launch(); });
+before(async () => { mongo = await disposableMongo(true); browser = await chromium.launch(); });
 after(async () => { await browser?.close(); await mongo?.close(); });
 
-async function recorder(t, env = {}, booked = false) {
+async function recorder(t, env = {}, booked = false, workspace = false) {
   const dir = await mkdtemp(join(tmpdir(), '.ruhmaya-recorder-files-'));
   const db = mongo.client.db('test_' + randomUUID());
   const appDb = booked ? mongo.client.db(db.databaseName + '_app') : undefined;
@@ -62,32 +62,40 @@ async function recorder(t, env = {}, booked = false) {
   backend.listen(0, '127.0.0.1');
   await once(backend, 'listening');
   const target = 'http://127.0.0.1:' + backend.address().port;
-  vite = await viteServer({
-    configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
-    server: { host: '127.0.0.1', port: 0, proxy: { '/api': target } }, logLevel: 'error'
-  });
-  await vite.listen();
-  const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
+  const configFile = fileURLToPath(new URL('../../vite.config.ts', import.meta.url));
+  let origin = target, applicationDirectory;
+  if (workspace) {
+    applicationDirectory = await mkdtemp(join(tmpdir(), 'ruhmaya-recorder-ui-'));
+    t.after(() => rm(applicationDirectory, { recursive: true, force: true }));
+    await build({ configFile, mode: 'ruhmaya', logLevel: 'error', build: { outDir: applicationDirectory } });
+  } else {
+    vite = await viteServer({ configFile, logLevel: 'error',
+      server: { host: '127.0.0.1', port: 0, proxy: { '/api': target } } });
+    await vite.listen();
+    origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
+  }
   const clientId = randomUUID(), sessionId = randomUUID();
   const bookingPath = '/api/owner/recording-consent/sessions/' + sessionId;
   const passwordHash = await hashStaffPassword(password);
   const actor = booked ? 'instructor' : 'owner';
+  const purchaseId = randomUUID();
   let booking;
   if (booked) {
     const store = await createMongoBookingStore(appDb);
-    const purchaseId = randomUUID();
-    await store.put('purchases', { _id: purchaseId, buyer: { clientId, ownerId: 'client:' + clientId }, service: { online: true } });
+    await store.put('purchases', { _id: purchaseId, sessionIds: [sessionId], attemptIds: [], attention: [], expiresAt: Date.now() + 86400000,
+      buyer: { clientId, ownerId: 'client:' + clientId, email: 'client@example.test' },
+      service: { id: 'fixture', name: 'Booked Meet appointment', online: true, sessionCount: 1, currency: 'INR', amountMinor: 1000 } });
     await store.put('sessions', { _id: sessionId, purchaseId, clientId, revision: 1, status: 'confirmed',
       start: Date.now(), end: Date.now() + 3600000, zone: 'UTC',
       calendar: { event: 'ready', meet: 'ready', joinUrl: 'https://meet.google.com/aaa-bbbb-ccc' } });
     booking = { ...(await configureRuhmaya({})).booking, store };
   }
-  app = await createRuhmayaApp({ booking, clients: { actions: ['booking:read'], async authenticate(req) {
+  app = await createRuhmayaApp({ booking, applicationDirectory, clients: { browser: { signInPath: '/client/sign-in' }, actions: ['booking:read'], async authenticate(req) {
     if (booked && req.get('Authorization') === 'Fixture client') return { kind: 'client', id: clientId };
   } }, env: {
     ...(booked && { MONGODB_URI: mongo.uri, MONGODB_DATABASE: appDb.databaseName }),
     RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
-    NODE_ENV: 'development', BRAINER_MODE: 'memory', RUHMAYA_ORIGIN: origin,
+    NODE_ENV: workspace ? 'production' : 'development', BRAINER_MODE: workspace ? 'production' : 'memory', RUHMAYA_ORIGIN: origin,
     RUHMAYA_STAFF_ACCOUNTS: JSON.stringify(['owner', 'instructor'].map(id => ({ id, username: id, role: id, passwordHash }))),
     RUHMAYA_MEET_CLIENT_ID: 'fixture', RUHMAYA_MEET_CLIENT_SECRET: 'fixture', RUHMAYA_MEET_REFRESH_TOKEN: 'fixture',
     ...(booked ? {
@@ -110,8 +118,15 @@ async function recorder(t, env = {}, booked = false) {
   await page.addInitScript(installSyntheticMedia);
   const login = await context.request.post('/api/staff/session', { data: { username: actor, password }, headers: { Origin: origin } });
   assert.equal(login.status(), 200);
-  await page.goto('/dev/meet-recorder/' + (booked ? '?session=' + sessionId : ''));
-  const status = (state, text) => page.locator('#status[data-state="' + state + '"]').filter({ hasText: text }).waitFor();
+  if (workspace) {
+    await page.goto('/staff');
+    await page.getByRole('link', { name: 'View bookings' }).click();
+    await page.getByRole('link', { name: 'Open booking ' + purchaseId }).click();
+    assert.ok(await page.evaluate(() => ['display-capture', 'microphone'].every(feature => document.featurePolicy.allowsFeature(feature))));
+    assert.equal(await page.getByRole('link', { name: 'Join Google Meet' }).getAttribute('href'), 'https://meet.google.com/aaa-bbbb-ccc');
+  } else await page.goto('/dev/meet-recorder/' + (booked ? '?session=' + sessionId : ''));
+  const control = name => workspace ? '[data-recorder="' + name + '"]' : '#' + name;
+  const status = (state, text) => page.locator(control('status') + '[data-state="' + state + '"]').filter({ hasText: text }).waitFor();
   await status('idle', 'Capture disabled');
   const consent = async (role, value) => {
     const path = booked ? (role === 'client' ? bookingPath.replace('/owner/', '/client/') : bookingPath) : consentPath + '/' + role;
@@ -128,14 +143,14 @@ async function recorder(t, env = {}, booked = false) {
   };
   const stopped = async (state, reason, downloadable, storageState = 'saved') => {
     await status(state, reason);
-    if (downloadable) await page.locator('#storage-status[data-state="' + storageState + '"]').waitFor();
+    if (downloadable) await page.locator(control('storage-status') + '[data-state="' + storageState + '"]').waitFor();
     else {
       assert.deepEqual(await readdir(dir), []);
       assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
     }
-    assert.equal(await page.locator('#download').isVisible(), downloadable);
-    assert.equal(await page.locator('#start').isEnabled(), true);
-    assert.equal(await page.locator('#stop').isDisabled(), true);
+    assert.equal(await page.locator(control('download')).isVisible(), downloadable);
+    assert.equal(await page.locator(control('start')).isEnabled(), true);
+    assert.equal(await page.locator(control('stop')).isDisabled(), true);
     const states = await page.evaluate(() => {
       const { tracks, recorders, audioContexts } = window.captureFixture;
       return { sources: tracks.map(track => track.readyState),
@@ -148,7 +163,7 @@ async function recorder(t, env = {}, booked = false) {
     assert.ok([...states.sources, ...states.outputs].every(state => state === 'ended'));
     assert.ok(states.recorders.every(state => state === 'inactive'));
   };
-  return { meet, page, status, consent, enable, start, stopped, db, appDb, dir, context, origin, backendOrigin: target, clientId, sessionId, access: app.services.access };
+  return { purchaseId, meet, page, status, consent, enable, start, stopped, db, appDb, dir, context, origin, backendOrigin: target, clientId, sessionId, access: app.services.access };
 }
 
 async function verifyWebM(page) {
@@ -508,4 +523,39 @@ test('a guest detected by the final server check overrides an otherwise eligible
   meet.attendees.push('third');
   await page.locator('#stop').click();
   await stopped('discarded', 'could not be verified', false);
+});
+
+test('assigned instructor captures from the staff appointment with each participant’s own consent', async t => {
+  const { page, meet, origin, appDb, db, clientId, sessionId, purchaseId, enable, status, stopped } = await recorder(t, {}, true, true);
+  await appDb.collection('ruhmaya_google_identities').insertMany([
+    { role: 'client', principalId: clientId, googleUserId: 'users/client' },
+    { role: 'instructor', principalId: 'instructor', googleUserId: 'users/instructor' }
+  ].map(row => ({ ...row, _id: row.role + ':' + row.principalId, version: 1, verifiedAt: new Date() })));
+  const client = await browser.newContext({ baseURL: origin, extraHTTPHeaders: { Authorization: 'Fixture client' } });
+  t.after(() => client.close());
+  const clientPage = await client.newPage();
+  await clientPage.goto('/booking/result/' + purchaseId);
+  await clientPage.getByRole('button', { name: 'Give my recording consent' }).click();
+  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).waitFor();
+  assert.equal(await clientPage.getByRole('button', { name: 'Enable Capture' }).count(), 0);
+  meet.attendees = ['instructor'];
+  await enable();
+  await status('waiting', 'consent');
+  await page.getByRole('button', { name: 'Give my recording consent' }).click();
+  await status('waiting', 'Waiting for the client');
+  meet.attendees.push('client');
+  await status('recording', 'Recording');
+  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).click();
+  await stopped('discarded', 'consent was withdrawn', false);
+  await clientPage.getByRole('button', { name: 'Give my recording consent' }).click();
+  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).waitFor();
+  await enable();
+  await status('recording', 'Recording');
+  meet.attendees.pop();
+  await stopped('stopped', 'client left', true);
+  const saved = page.getByRole('link', { name: 'View saved recording' });
+  const href = await saved.getAttribute('href');
+  assert.ok(href.startsWith('/api/owner/recording-consent/sessions/' + sessionId + '/recorder/recordings/'));
+  assert.equal((await page.request.get(href)).status(), 200);
+  assert.equal((await db.collection('ruhmaya_recordings').findOne({sessionId})).manual, false);
 });
