@@ -15,11 +15,12 @@ export type ReadRecordingRoster = (principal: Principal, sessionId: string) => P
 export function createMeetPresenceFeature(
   host: Pick<FeatureServices, 'access' | 'principal'>,
   config: MeetConfig,
-  booking?: BookingReader
+  booking?: BookingReader,
+  readParticipants?: (clientId: string, instructorId: string) => Promise<ExpectedParticipants | undefined>
 ): RuhmayaFeature & { readRecordingRoster?: ReadRecordingRoster; readManualRecordingRoster?: () => Promise<RecordingConferenceRoster> } {
   const google = createGoogleMeet(config.credentials);
   const router = Router();
-  const { manual, identities } = config;
+  const { manual } = config;
   if (manual) {
     router.get('/test/presence', async (req, res) => {
       await host.access.require(host.principal(req), 'management');
@@ -42,20 +43,23 @@ export function createMeetPresenceFeature(
         throw new Problem(409, 'MEET_SESSION_NOT_READY', 'This appointment needs a client and a ready Meet link.');
       }
       const { record } = await host.access.require(principal, 'booking:read', { clientId: meeting.clientId, sessionId });
-      const client = identities?.clients.get(meeting.clientId);
-      const instructor = record?.instructorId && identities?.instructors.get(record.instructorId);
-      if (!record?.assignmentId || !client || !instructor || client === instructor) {
+      const expected = record?.assignmentId && record.instructorId && readParticipants
+        ? await readParticipants(meeting.clientId, record.instructorId).catch(() => {
+          throw new Problem(503, 'MEET_IDENTITIES_UNAVAILABLE', 'Verified Google accounts are temporarily unavailable.');
+        }) : undefined;
+      if (!record?.assignmentId || !expected) {
         throw new Problem(409, 'MEET_IDENTITIES_UNAVAILABLE', 'Verify the Google accounts for the client and assigned instructor.');
       }
-      return { link: meeting.joinUrl, assignmentId: record.assignmentId, expected: { client, instructor } };
+      return { link: meeting.joinUrl, assignmentId: record.assignmentId, expected };
     };
 
     const read = async <T>(principal: Principal, sessionId: string, lookup: (link: string, expected: ExpectedParticipants) => Promise<T>) => {
       const target = await readTarget(principal, sessionId);
       const result = await lookup(target.link, target.expected);
       const current = await readTarget(principal, sessionId);
-      if (target.link !== current.link || target.assignmentId !== current.assignmentId) {
-        throw new Problem(409, 'MEET_SESSION_CHANGED', 'The meeting or instructor assignment changed. Check presence again.');
+      if (target.link !== current.link || target.assignmentId !== current.assignmentId ||
+          target.expected.client !== current.expected.client || target.expected.instructor !== current.expected.instructor) {
+        throw new Problem(409, 'MEET_SESSION_CHANGED', 'The meeting, assignment or verified participants changed. Check presence again.');
       }
       return result;
     };

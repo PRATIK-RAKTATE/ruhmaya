@@ -59,3 +59,28 @@ test('server rejects expired, unknown, guest, withdrawn and changed-conference t
   now += 8000;
   assert.throws(() => tickets.seal(stale, 'actor', yes, now));
 });
+
+test('journal reconciliation keeps the committed format across MP4 promotion and expires both copies together', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ruhmaya-mp4-recovery-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const records = new Records();
+  const table = records.table<RecordBase & Record<string, unknown>>('recordings');
+  t.mock.method(records, 'table', () => table);
+  const sessionId = randomUUID();
+  const keep: string[] = [];
+  for (const phase of ['before switch', 'after switch', 'expired']) {
+    const id = randomUUID(), base = sessionId + '_' + id;
+    const committed = base + (phase === 'before switch' ? '.webm' : '.mp4');
+    await table.insert({ _id: id, createdAt: 1, sessionId, ownerId: 'operator', relativePath: committed, size: 4,
+      storageStatus: 'saved', conversionStatus: phase === 'before switch' ? 'failed' : 'complete',
+      retryAt: Date.now() + 600000, retentionExpiry: phase === 'expired' ? new Date(0) : null });
+    for (const ext of ['.webm', '.mp4']) await writeFile(join(dir, base + ext), 'take', { mode: 0o600 });
+    await writeFile(join(dir, id + '.mp4.part'), 'unfinished', { mode: 0o600 });
+    if (phase !== 'expired') keep.push(committed);
+  }
+  const storage = new RecordingStorage(recordingConfig({ RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_RETENTION_DAYS: '1' }), records);
+  await storage.initialize();
+  t.after(() => storage.close());
+  assert.deepEqual((await readdir(dir)).sort(), keep.sort());
+  assert.equal((await table.list()).length, 2);
+});

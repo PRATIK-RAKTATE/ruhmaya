@@ -69,7 +69,7 @@ export async function inspectDownload(base64) {
   const audio = new AudioContext();
   const video = document.createElement('video');
   video.muted = true;
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+  const url = URL.createObjectURL(new Blob([bytes], { type: bytes[0] === 0x1a ? 'video/webm' : 'video/mp4' }));
   try {
     const decoded = await audio.decodeAudioData(bytes.buffer.slice(0));
     const samples = decoded.getChannelData(0);

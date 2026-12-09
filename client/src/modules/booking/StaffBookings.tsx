@@ -3,6 +3,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Action } from '../ruhmaya/ui.js';
 import type { ApiRequest, BookingIntegration, BookingPage, StaffPurchase } from './contracts.js';
+import { AppointmentRecording } from './AppointmentRecording.js';
 import { SessionChange } from './SessionChange.js';
 import { recheckSlots, serviceAvailabilityPath, SlotPicker } from './SlotPicker.js';
 import type { SelectedSlot } from './SlotPicker.js';
@@ -210,6 +211,8 @@ function StaffSession({ session, number, integration, purchase, request, onChang
   }, [anchor]);
   const intakeId = session.links?.intake?._id;
   const calendar = session.calendar;
+  const instructorMeet = integration.staff?.role === 'instructor' && !!purchase.clientId &&
+    session.status === 'confirmed' && session.meetStatus === 'ready' && !!calendar.joinUrl;
   const canRetry = integration.staff?.role === 'owner' && ['confirmed', 'cancelled'].includes(session.status) &&
     session.eventStatus !== 'not_requested' && (session.eventStatus === 'failed' || session.meetStatus === 'failed' ||
       session.eventStatus === 'pending' || session.meetStatus === 'pending');
@@ -218,6 +221,10 @@ function StaffSession({ session, number, integration, purchase, request, onChang
     <TimeRange {...session}/>
     <SessionChange session={session} sessionCount={purchase.sessions.length} api={staffApi}
       request={request} onChanged={onChanged} disabled={busy}/>
+    {instructorMeet && <>
+      <div className="booking-actions"><MeetLink url={calendar.joinUrl}/></div>
+      <AppointmentRecording sessionId={session.sessionId} role="instructor" request={request}/>
+    </>}
     <details className="booking-disclosure" ref={entry}>
       <summary>Meeting, email and records</summary>
       <div className="booking-stack booking-disclosure-body">
@@ -229,7 +236,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
           {calendar.nextCheck !== undefined && <div><dt>Next Calendar check</dt><dd>{localTime(calendar.nextCheck, session.zone)} ({session.zone})</dd></div>}
         </dl>
         <div className="booking-actions">
-          <MeetLink url={calendar.joinUrl}/>
+          {!instructorMeet && <MeetLink url={calendar.joinUrl}/>}
           {canRetry && <Action tone="secondary" disabled={busy} onClick={onRetry}>Retry Calendar / Meet</Action>}
           {intakeId && (integration.intakePath ? <a className="rm-action rm-action--secondary" href={integration.intakePath(intakeId)}>Linked intake</a> :
             purchase.clientId && integration.historyPath && <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientId)}>Linked intake in client history</a>)}

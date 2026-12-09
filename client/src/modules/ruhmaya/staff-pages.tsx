@@ -1,3 +1,4 @@
+import { GoogleAccountLink } from './GoogleAccountLink.js';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { localURL, useNavigation } from './navigation.js';
@@ -55,6 +56,7 @@ export function StaffPage() {
   if (staff.status !== 'ready') return null;
   return <Page title="Staff workspace">
     <div className="rm-stack">
+      {staff.account.role === 'instructor' && <GoogleAccountLink audience="owner"/>}
       {staff.account.role === 'owner' && <Panel title="Manage RUHMAYA"><div className="rm-actions">
         <ActionLink href={paths.ownerServices} tone="secondary">Services</ActionLink>
         <ActionLink href={paths.ownerIntakes} tone="secondary">Intakes</ActionLink>
@@ -63,6 +65,9 @@ export function StaffPage() {
         {navigation.available(paths.ownerSchedule) && <ActionLink href={paths.ownerSchedule} tone="secondary">Schedule</ActionLink>}
         <ActionLink href={paths.brainer} tone="secondary">Brainer console</ActionLink>
       </div></Panel>}
+      {staff.account.role === 'instructor' && navigation.available(paths.ownerBookings) && <Panel title="Appointments">
+        <ActionLink href={paths.ownerBookings}>View bookings</ActionLink>
+      </Panel>}
       <Panel title="Open client history">
         <form className="rm-form" onSubmit={event => {
           event.preventDefault();

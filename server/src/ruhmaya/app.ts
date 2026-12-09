@@ -12,6 +12,8 @@ import { bookingConfirmationSource, bookingFollowUpEmail, bookingSessionAccess, 
 import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
+import { loadLinkConfig } from '../google-account/provider.js';
+import { openGoogleAccounts } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
 import { createMeetPresenceFeature } from '../meet/routes.js';
 import { openRecordingStorage } from '../recordings/storage.js';
@@ -86,6 +88,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
+  const linkConfig = loadLinkConfig(env);
   const secure = env.BRAINER_MODE !== 'memory';
   const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
   const clientBrowser = options.clients?.browser;
@@ -136,13 +139,16 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     } catch (error) {
       throw new Error('Could not initialize RUHMAYA records', { cause: error });
     }
+    const googleAccounts = linkConfig || (meet && options.booking)
+      ? await openGoogleAccounts(services, linkConfig, env) : undefined;
+    if (googleAccounts) features.push(googleAccounts);
     const booking = options.booking && await createRuhmayaBookingFeature(services, {
       ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
     });
     if (booking) features.push(booking.feature);
-    const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking);
+    const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking, googleAccounts?.readParticipants);
     if (meetPresence) features.push(meetPresence);
-    const local = env.NODE_ENV === 'development' && meetPresence && (booking || meetPresence.readManualRecordingRoster)
+    const local = meetPresence && (booking || (env.NODE_ENV === 'development' && meetPresence.readManualRecordingRoster))
       ? await openRecordingStorage(env, [applicationDirectory, ...(options.assetsDirectory ? [options.assetsDirectory] : [])])
         .catch(() => { logger.error({ event: 'private_recording_storage_unavailable' }); return undefined; }) : undefined;
     if (local) features.push({ close: local.close });
