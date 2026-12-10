@@ -35,6 +35,10 @@ export class Access {
     return clientId;
   }
 
+  async assignedInstructor(clientId: string) {
+    return (await this.clients.get(clientId))?.instructorId ?? undefined;
+  }
+
   async assign(principal: Principal, clientId: string, instructorId: string | null) {
     await this.require(principal, 'assignment:edit', { clientId });
     for (;;) {

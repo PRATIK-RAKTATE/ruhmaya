@@ -192,6 +192,8 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
     </div>}
     {active && (meeting?.meetStatus ?? session.meetStatus) === 'ready' && joinUrl &&
       <AppointmentRecording sessionId={session.sessionId} role="client" request={request}/>}
+    {active && (session.eventStatus === 'failed' || (meeting?.meetStatus ?? session.meetStatus) === 'failed') &&
+      <Banner error="Joining details are temporarily unavailable. Staff have been notified."/>}
     <Banner error={meetingError ? errorMessage(meetingError) : undefined}/>
     <SessionChange session={session} sessionCount={result.service.sessionCount} api={clientApi}
       request={request} onChanged={onChanged}/>
