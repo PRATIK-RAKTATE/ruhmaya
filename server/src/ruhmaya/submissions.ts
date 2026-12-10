@@ -11,20 +11,62 @@ import { recent, ttl } from './records.js';
 import type { RecordBase, RecordTable, Records } from './records.js';
 import type { ServiceId } from './catalogue.js';
 import { serviceId } from './catalogue.js';
+import { createRuhmayaIntakeForm } from './intake-form.js';
 
-const questionBase = { id, label: text(1000), required: z.boolean() };
+const questionBase = {
+  id,
+  label: text(1000),
+  required: z.boolean(),
+  sectionId: id.optional(),
+  description: text(1000).optional(),
+  placeholder: text(200).optional()
+};
 const choice = text(200);
 const question = z.discriminatedUnion('type', [
+  z.strictObject({ ...questionBase, type: z.literal('short_text'), maxLength: z.number().int().min(1).max(1000) }),
   z.strictObject({ ...questionBase, type: z.literal('text'), maxLength: z.number().int().min(1).max(10_000) }),
   z.strictObject({ ...questionBase, type: z.literal('boolean') }),
-  z.strictObject({ ...questionBase, type: z.literal('choice'), options: z.array(choice).min(1).max(100) })
+  z.strictObject({ ...questionBase, type: z.literal('choice'), options: z.array(choice).min(1).max(100) }),
+  z.strictObject({
+    ...questionBase,
+    type: z.literal('multi_choice'),
+    options: z.array(choice).min(1).max(100),
+    minSelections: z.number().int().min(0).max(100).optional(),
+    maxSelections: z.number().int().min(1).max(100).optional()
+  }).refine(item => (item.minSelections ?? 0) <= (item.maxSelections ?? item.options.length) &&
+    (item.maxSelections ?? item.options.length) <= item.options.length),
+  z.strictObject({
+    ...questionBase,
+    type: z.literal('rating'),
+    min: z.number().int().min(0).max(10),
+    max: z.number().int().min(1).max(100)
+  }).refine(item => item.min < item.max)
 ]);
+const formSection = z.strictObject({
+  id,
+  title: text(200),
+  description: text(2000).optional(),
+  scaleTitle: text(200).optional(),
+  scale: z.array(text(200)).max(10).optional()
+});
 const formSchema = z.strictObject({
   serviceId,
   version: id,
+  title: text(200).optional(),
+  subtitle: text(500).optional(),
+  welcome: z.strictObject({ heading: text(200), body: text(4000) }).optional(),
+  sections: z.array(formSection).min(1).max(20).optional(),
   consent: text(8000),
+  disclaimer: z.strictObject({ heading: text(200), paragraphs: z.array(text(2000)).min(1).max(10) }).optional(),
+  closing: z.array(text(500)).min(1).max(10).optional(),
   questions: z.array(question).min(1).max(40)
-}).refine(form => new Set(form.questions.map(question => question.id)).size === form.questions.length);
+}).refine(form => new Set(form.questions.map(question => question.id)).size === form.questions.length)
+  .refine(form => !form.sections || new Set(form.sections.map(section => section.id)).size === form.sections.length)
+  .refine(form => {
+    if (!form.sections) return form.questions.every(question => question.sectionId === undefined);
+    const ids = new Set(form.sections.map(section => section.id));
+    return form.questions.every(question => question.sectionId !== undefined && ids.has(question.sectionId));
+  });
 export type IntakeForm = z.infer<typeof formSchema>;
 
 const retention = z.strictObject({ days: z.number().int().min(1).max(36500), ownerDeletion: z.boolean() });
@@ -41,7 +83,15 @@ type Retention = z.infer<typeof retention>;
 
 export function loadSubmissionPolicy(value?: string) {
   try {
-    return policies.parse(value ? JSON.parse(value) : {});
+    const raw = value ? JSON.parse(value) : {};
+    const parsed = policies.parse(raw);
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && !('intakeForms' in raw) && parsed.intakeRetention) {
+      return {
+        ...parsed,
+        intakeForms: [createRuhmayaIntakeForm('clarity'), createRuhmayaIntakeForm('self-discovery')]
+      };
+    }
+    return parsed;
   } catch {
     throw new Error('Invalid RUHMAYA_SUBMISSION_POLICY');
   }
@@ -75,7 +125,7 @@ const enquiryInput = z.strictObject({
   name: enquiryText('name'), email, areaOfInterest: enquiryText('areaOfInterest'), message: text(5000)
 });
 type Enquiry = Submission & z.infer<typeof enquiryInput>;
-type Answer = string | boolean;
+type Answer = string | boolean | number | string[];
 interface Intake extends Submission {
   serviceId: ServiceId;
   clientId: string;
@@ -130,9 +180,29 @@ export class Submissions {
       throw new z.ZodError([{ code: 'custom', path: ['formVersion'], message: 'Load the current intake form.' }]);
     }
     const shape = Object.fromEntries(form.questions.map(question => {
-      const schema = question.type === 'boolean' ? z.boolean()
-        : question.type === 'choice' ? z.enum(question.options as [string, ...string[]])
-          : text(question.maxLength);
+      let schema: z.ZodTypeAny;
+      if (question.type === 'boolean') {
+        schema = z.boolean({ error: 'Choose Yes or No.' });
+      } else if (question.type === 'choice') {
+        schema = z.enum(question.options as [string, ...string[]], { error: 'Choose an option.' });
+      } else if (question.type === 'multi_choice') {
+        const optionEnum = z.enum(question.options as [string, ...string[]], { error: 'Choose from the listed options.' });
+        const minCount = question.required ? (question.minSelections ?? 1) : (question.minSelections ?? 0);
+        let list = z.array(optionEnum, { error: 'Choose from the listed options.' })
+          .refine(items => new Set(items).size === items.length, 'Duplicate selections are not allowed.');
+        if (minCount > 0) list = list.min(minCount, `Select at least ${minCount} ${minCount === 1 ? 'option' : 'options'}.`);
+        if (question.maxSelections !== undefined) {
+          list = list.max(question.maxSelections, `Select up to ${question.maxSelections} options.`);
+        }
+        schema = list;
+      } else if (question.type === 'rating') {
+        schema = z.number({ error: `Select a rating from ${question.min} to ${question.max}.` })
+          .int(`Select a whole number from ${question.min} to ${question.max}.`)
+          .min(question.min, `Rating must be at least ${question.min}.`)
+          .max(question.max, `Rating must be at most ${question.max}.`);
+      } else {
+        schema = text(question.maxLength);
+      }
       return [question.id, question.required ? schema : schema.optional()];
     }));
     const checked = z.strictObject(shape).safeParse(input.answers);
