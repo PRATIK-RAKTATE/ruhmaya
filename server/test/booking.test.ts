@@ -38,8 +38,10 @@ function memoryStore(): BookingStore {
         if (typeof condition !== 'object') return value === condition;
         return (condition.$exists === undefined || (value !== undefined) === condition.$exists) &&
           (condition.$gt === undefined || value > condition.$gt) &&
+          (condition.$gte === undefined || value >= condition.$gte) &&
           (condition.$lt === undefined || value < condition.$lt) &&
           (condition.$lte === undefined || value <= condition.$lte) &&
+          (condition.$ne === undefined || value !== condition.$ne) &&
           (condition.$in === undefined || condition.$in.includes(value));
       });
     }
@@ -58,6 +60,7 @@ function memoryStore(): BookingStore {
         return structuredClone(items.slice(0, options.limit ?? items.length));
       },
       async put(name, row) { table(name).set(row._id, structuredClone(row)); },
+      async remove(name, id) { table(name).delete(id); },
     };
   }
   let locked = Promise.resolve();
@@ -65,6 +68,7 @@ function memoryStore(): BookingStore {
     get: (name, id) => storage(tables).get(name, id),
     find: (name, query, options) => storage(tables).find(name, query, options),
     put: (name, row) => storage(tables).put(name, row),
+    remove: (name, id) => storage(tables).remove!(name, id),
     snapshot: run => run(storage(structuredClone(tables))),
     transaction(run) {
       const next = locked.then(async () => {

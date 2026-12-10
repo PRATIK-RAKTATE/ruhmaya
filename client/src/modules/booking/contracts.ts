@@ -30,6 +30,7 @@ export interface Appointment extends Slot {
   status: AppointmentStatus;
   eventStatus: CalendarStatus;
   meetStatus: CalendarStatus;
+  instructorId?: string;
   joinUrl?: string;
   email?: { appointmentNotice: DeliveryStatus; joiningInstructions: DeliveryStatus };
 }
@@ -67,6 +68,7 @@ export interface StaffPurchase {
   purchaseId: string;
   service: { id: string; name: string; sessionCount: number };
   clientId?: string;
+  instructorId?: string;
   expiresAt: string;
   paidAttemptId?: string;
   attention: string[];
@@ -80,6 +82,45 @@ export interface StaffPurchase {
     verificationIssue?: string;
   })[];
   sessions: StaffAppointment[];
+}
+
+export interface SyncedCalendarEvent {
+  eventId: string;
+  start: string;
+  end: string;
+  timeZone: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  transparency: 'opaque' | 'transparent';
+  allDay: boolean;
+  summary?: string;
+  meetUrl?: string;
+  isBooking: boolean;
+  sessionId?: string;
+  syncedAt: string;
+}
+
+export interface CalendarSyncView {
+  connected: boolean;
+  calendarId: string;
+  sync: {
+    calendarId: string;
+    timeZone?: string;
+    status: 'idle' | 'ok' | 'failed';
+    lastAttemptAt?: number;
+    lastSyncedAt?: number;
+    lastError?: string;
+    eventCount: number;
+  };
+  events: SyncedCalendarEvent[];
+}
+
+export interface InstructorScheduleView {
+  instructorId: string;
+  configured: boolean;
+  active: boolean;
+  zone?: string;
+  hours?: { weekday: number; startMinute: number; endMinute: number }[];
+  blocked: { start: number; end: number; reason?: string }[];
 }
 
 export interface Schedule {

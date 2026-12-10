@@ -12,6 +12,8 @@ import { bookingConfirmationSource, bookingFollowUpEmail, bookingSessionAccess, 
 import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
+import { createCalendarTokenProvider, loadCalendarConfig } from '../booking/calendar-config.js';
+import { createGoogleCalendar } from '../booking/google-calendar.js';
 import { loadLinkConfig } from '../google-account/provider.js';
 import { openGoogleAccounts } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
@@ -88,6 +90,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
+  const calendarConfig = loadCalendarConfig(env);
   const linkConfig = loadLinkConfig(env);
   const secure = env.BRAINER_MODE !== 'memory';
   const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
@@ -142,8 +145,15 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const googleAccounts = linkConfig || (meet && options.booking)
       ? await openGoogleAccounts(services, linkConfig, env) : undefined;
     if (googleAccounts) features.push(googleAccounts);
+    const bookingCalendar = options.booking && (options.booking.calendar ?? (calendarConfig && createGoogleCalendar({
+      calendarId: calendarConfig.calendarId,
+      accessToken: createCalendarTokenProvider(calendarConfig.credentials),
+    })));
     const booking = options.booking && await createRuhmayaBookingFeature(services, {
-      ...options.booking, publishConfirmations: options.aladin?.runFollowUps === true
+      ...options.booking,
+      calendar: bookingCalendar,
+      isInstructor: options.booking.isInstructor ?? (id => staff.isInstructor(id)),
+      publishConfirmations: options.aladin?.runFollowUps === true
     });
     if (booking) features.push(booking.feature);
     const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking, googleAccounts?.readParticipants);

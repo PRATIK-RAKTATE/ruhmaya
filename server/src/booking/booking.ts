@@ -1,8 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { calendarBusy, getSchedule, localConflicts, overlaps, scheduleSchema, slotChecker } from './availability.js';
+import {
+  calendarBusy, getSchedule, instructorScheduleSchema, instructorSlotChecker,
+  localConflicts, overlaps, scheduleSchema, slotChecker, syncedCalendarConflicts,
+} from './availability.js';
 import { BookingError, day, minute, purchaseTarget, requireAccess } from './contracts.js';
-import type { Appointment, AppointmentView, BookingDependencies, Interval, Purchase, Schedule, Service } from './contracts.js';
+import type {
+  Appointment, AppointmentView, BookingDependencies, InstructorSchedule,
+  InstructorScheduleInput, Interval, Purchase, Schedule, Service,
+} from './contracts.js';
 import type { BookingData, BookingStore } from './store.js';
 import { Email, visitorDelivery } from './email.js';
 import { flag, getPurchase } from './payments.js';
@@ -36,6 +42,7 @@ function dateView(session: Appointment): AppointmentView {
   return {
     sessionId: session._id, start: new Date(session.start).toISOString(), end: new Date(session.end).toISOString(),
     zone: session.zone, status: session.status, eventStatus: session.calendar.event, meetStatus: session.calendar.meet,
+    ...(session.instructorId ? { instructorId: session.instructorId } : {}),
   };
 }
 
@@ -60,24 +67,33 @@ async function recordChange(data: BookingData, session: Appointment, id?: string
 
 export class Booking<P> {
   private readonly now: () => number;
-  constructor(private readonly store: BookingStore, private readonly deps: BookingDependencies<P>, private readonly email: Email<P>) {
+  constructor(
+    private readonly store: BookingStore,
+    private readonly deps: BookingDependencies<P>,
+    private readonly email: Email<P>,
+    private readonly syncExternal?: () => Promise<void>,
+  ) {
     this.now = deps.now ?? Date.now;
   }
 
-  async availability(principal: P, serviceId: string, range: Interval) {
-    await requireAccess(this.deps.access, principal, 'availability', { serviceId });
+  async availability(principal: P, serviceId: string, range: Interval, requestedInstructorId?: string) {
+    await requireAccess(this.deps.access, principal, 'availability', { serviceId, instructorId: requestedInstructorId });
     const service = await this.service(serviceId);
-    return this.availableSlots(range, service.durationMinutes);
+    const buyer = requestedInstructorId ? undefined : await this.deps.access.buyer(principal);
+    const instructorId = requestedInstructorId ?? (buyer?.clientId ? await this.deps.access.instructor?.(buyer.clientId) : undefined);
+    return this.availableSlots(range, service.durationMinutes, undefined, instructorId);
   }
 
   async rescheduleAvailability(principal: P, sessionId: string, range: Interval) {
     const { purchase, session } = await this.getSession(sessionId);
     await requireAccess(this.deps.access, principal, 'session:reschedule', purchaseTarget(purchase, sessionId));
     if (session.status !== 'confirmed') throw new BookingError(409, 'invalid_appointment_transition');
-    return this.availableSlots(range, purchase.service.durationMinutes, session);
+    const instructorId = session.instructorId ?? purchase.instructorId ??
+      (purchase.buyer.clientId ? await this.deps.access.instructor?.(purchase.buyer.clientId) : undefined);
+    return this.availableSlots(range, purchase.service.durationMinutes, session, instructorId);
   }
 
-  private async availableSlots(range: Interval, durationMinutes: number, moving?: Appointment) {
+  private async availableSlots(range: Interval, durationMinutes: number, moving?: Appointment, instructorId?: string) {
     const schedule = await getSchedule(this.store);
     if (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
       range.end <= range.start || range.end - range.start > 31 * day) throw new BookingError(422, 'invalid_availability_range');
@@ -87,16 +103,26 @@ export class Booking<P> {
     const end = Math.min(range.end, now + schedule.horizonDays * day - length + minute);
     if (start >= end) return { zone: schedule.zone, slots: [] };
     const window = { start, end: end + length };
-    const [google, existing] = await Promise.all([
+    const [google, existing, syncedBefore, instructor] = await Promise.all([
       calendarBusy(this.deps.calendar, window, moving?.calendar.eventId),
       localConflicts(this.store, window, moving?._id),
+      syncedCalendarConflicts(this.store, window, { excludeEventId: moving?.calendar.eventId, excludeSessionId: moving?._id }),
+      instructorId ? this.store.get('instructorSchedules', instructorId) : Promise.resolve(undefined),
     ]);
+    let synced = syncedBefore;
+    if (this.shouldReconcileSynced(google, existing, synced)) {
+      await this.reconcileExternal();
+      synced = await syncedCalendarConflicts(this.store, window, { excludeEventId: moving?.calendar.eventId, excludeSessionId: moving?._id });
+    }
     const check = slotChecker(schedule, now);
+    const checkInstructor = instructorSlotChecker(schedule, instructor);
     const slots = [];
     for (let time = start; time < end; time += minute) {
       const slot = { start: time, end: time + length };
-      if (time !== moving?.start && check(slot) &&
-        !google.some(item => overlaps(slot, item)) && !existing.some(item => overlaps(slot, item))) {
+      if (time !== moving?.start && check(slot) && checkInstructor(slot) &&
+        !google.some(item => overlaps(slot, item)) &&
+        !existing.some(item => overlaps(slot, item)) &&
+        !synced.some(item => overlaps(slot, item))) {
         slots.push({ start: new Date(slot.start).toISOString(), end: new Date(slot.end).toISOString(), zone: schedule.zone });
       }
     }
@@ -124,24 +150,27 @@ export class Booking<P> {
       throw new BookingError(422, 'accepted_intake_required');
     }
     const schedule = await getSchedule(this.store);
+    const instructorId = buyer.clientId ? await this.deps.access.instructor?.(buyer.clientId) : undefined;
     const requested = intervals(service, input.starts);
     const purchaseId = randomUUID();
-    const sessions = requested.map(slot => this.appointment(purchaseId, buyer.clientId, slot, schedule.zone));
+    const sessions = requested.map(slot => this.appointment(purchaseId, buyer.clientId, slot, schedule.zone, instructorId));
     this.checkProgramme('create', service, [], sessions);
     if (input.intakeId && !await this.deps.access.acceptedIntake({
       reference: input.intakeId, buyer, serviceId: service.id, receiptToken: input.intakeReceiptToken,
     })) {
       throw new BookingError(422, 'accepted_intake_required');
     }
-    await this.checkExternal(schedule, requested);
+    await this.checkExternal(schedule, requested, undefined, instructorId);
 
     const saved = await this.store.transaction(async data => {
       const previous = await existing(data);
       if (previous) return previous;
-      await this.checkLocal(data, schedule, requested);
+      await this.checkLocal(data, schedule, requested, undefined, undefined, instructorId);
       const now = this.now();
       const purchase: Purchase = {
-        _id: purchaseId, requestKey: input.requestKey, requestHash, buyer, service, intakeId: input.intakeId,
+        _id: purchaseId, requestKey: input.requestKey, requestHash, buyer,
+        ...(instructorId ? { instructorId } : {}),
+        service, intakeId: input.intakeId,
         sessionIds: sessions.map(session => session._id), attemptIds: [], attention: [],
         createdAt: now, expiresAt: now + this.deps.policy.unpaidMinutes * minute,
       };
@@ -191,6 +220,7 @@ export class Booking<P> {
     }));
     return {
       purchaseId, service: purchase.service, clientId: purchase.buyer.clientId,
+      ...(stored.current.instructorId ? { instructorId: stored.current.instructorId } : {}),
       expiresAt: new Date(stored.current.expiresAt).toISOString(), paidAttemptId: stored.current.paidAttemptId,
       attention: stored.current.attention, payment: stored.attempts, sessions: items,
     };
@@ -274,6 +304,53 @@ export class Booking<P> {
     return schedule;
   }
 
+  async readInstructorSchedule(principal: P, instructorId: string): Promise<InstructorScheduleInput & { instructorId: string; configured: boolean }> {
+    await requireAccess(this.deps.access, principal, 'instructor:schedule', { instructorId });
+    if (this.deps.access.isInstructor && !this.deps.access.isInstructor(instructorId)) {
+      throw new BookingError(404, 'instructor_not_found');
+    }
+    const stored = await this.store.get('instructorSchedules', instructorId);
+    if (!stored) return { instructorId, configured: false, active: true, blocked: [] };
+    return {
+      instructorId,
+      configured: true,
+      active: stored.active,
+      zone: stored.zone,
+      hours: stored.hours,
+      blocked: stored.blocked,
+    };
+  }
+
+  async setInstructorSchedule(principal: P, instructorId: string, input: unknown) {
+    await requireAccess(this.deps.access, principal, 'instructor:schedule', { instructorId });
+    if (this.deps.access.isInstructor && !this.deps.access.isInstructor(instructorId)) {
+      throw new BookingError(404, 'instructor_not_found');
+    }
+    const parsed = instructorScheduleSchema.parse(input);
+    return this.store.transaction(async data => {
+      const prior = await data.get('instructorSchedules', instructorId);
+      const record: InstructorSchedule = {
+        _id: instructorId,
+        instructorId,
+        active: parsed.active,
+        ...(parsed.zone !== undefined ? { zone: parsed.zone } : {}),
+        ...(parsed.hours !== undefined ? { hours: parsed.hours } : {}),
+        blocked: parsed.blocked,
+        revision: (prior?.revision ?? 0) + 1,
+        updatedAt: this.now(),
+      };
+      await data.put('instructorSchedules', record);
+      return {
+        instructorId: record.instructorId,
+        configured: true,
+        active: record.active,
+        zone: record.zone,
+        hours: record.hours,
+        blocked: record.blocked,
+      };
+    });
+  }
+
   async reschedule(principal: P, sessionId: string, start: number, operationId?: string) {
     const { purchase, session } = await this.getSession(sessionId);
     await requireAccess(this.deps.access, principal, 'session:reschedule', purchaseTarget(purchase, sessionId));
@@ -282,9 +359,11 @@ export class Booking<P> {
     if (receipt) return receipt;
     if (session.status !== 'confirmed') throw new BookingError(409, 'invalid_appointment_transition');
     const schedule = await getSchedule(this.store);
+    const instructorId = session.instructorId ?? purchase.instructorId ??
+      (purchase.buyer.clientId ? await this.deps.access.instructor?.(purchase.buyer.clientId) : undefined);
     const slot = { start, end: start + purchase.service.durationMinutes * minute };
-    if (start !== session.start) await this.checkExternal(schedule, [slot], session.calendar.eventId);
-    return this.store.transaction(async data => {
+    if (start !== session.start) await this.checkExternal(schedule, [slot], session.calendar.eventId, instructorId);
+    const result = await this.store.transaction(async data => {
       const previous = await changeReceipt(data, key, start);
       if (previous) return previous;
       const fresh = await getPurchase(data, purchase._id);
@@ -295,25 +374,31 @@ export class Booking<P> {
       }
       if (start === current.start) return recordChange(data, current, key, start);
       this.checkChange('reschedule', fresh, [start], current);
-      const next = { ...current, ...slot, zone: schedule.zone, revision: current.revision + 1 };
+      const next = {
+        ...current, ...slot, zone: schedule.zone, revision: current.revision + 1,
+        ...(instructorId ? { instructorId } : {}),
+      };
       this.checkProgramme('reschedule', fresh.service, before, before.map(item => item._id === sessionId ? next : item));
-      await this.checkLocal(data, schedule, [slot], sessionId);
+      await this.checkLocal(data, schedule, [slot], sessionId, current.calendar.eventId, instructorId);
       await this.email.prepareChange(data, current);
       current.calendar.event = 'pending';
       current.calendar.dueAt = this.now();
+      delete current.calendar.failure;
       next.calendar = current.calendar;
       await data.put('sessions', next);
       await this.email.queueNotice(data, fresh, next, 'rescheduled');
       await this.email.queueNotice(data, fresh, next, 'reminder');
       return recordChange(data, next, key, start);
     });
+    this.deps.onWorkQueued?.();
+    return result;
   }
 
   async cancel(principal: P, sessionId: string, operationId?: string) {
     const { purchase } = await this.getSession(sessionId);
     await requireAccess(this.deps.access, principal, 'session:cancel', purchaseTarget(purchase, sessionId));
     const key = changeId(sessionId, operationId);
-    return this.store.transaction(async data => {
+    const result = await this.store.transaction(async data => {
       const previous = await changeReceipt(data, key);
       if (previous) return previous;
       const fresh = await getPurchase(data, purchase._id);
@@ -334,6 +419,7 @@ export class Booking<P> {
           session.calendar.event = 'pending';
           session.calendar.meet = 'cancelled';
           delete session.calendar.joinUrl;
+          delete session.calendar.failure;
           session.calendar.dueAt = this.now();
           await this.email.queueNotice(data, fresh, session, 'cancelled');
         }
@@ -347,6 +433,8 @@ export class Booking<P> {
       }
       return recordChange(data, current, key);
     });
+    this.deps.onWorkQueued?.();
+    return result;
   }
 
   async resolve(principal: P, purchaseId: string, starts: number[]) {
@@ -406,8 +494,10 @@ export class Booking<P> {
     const schedule = await getSchedule(this.store);
     const original = await this.sessions(this.store, purchase);
     if (!override && original.some(session => session.status !== 'confirmation_pending')) return;
+    const instructorId = purchase.instructorId ??
+      (purchase.buyer.clientId ? await this.deps.access.instructor?.(purchase.buyer.clientId) : undefined);
     const slots = override ? intervals(purchase.service, override) : original;
-    await this.checkExternal(schedule, slots);
+    await this.checkExternal(schedule, slots, undefined, instructorId);
     await this.store.transaction(async data => {
       const current = await getPurchase(data, purchase._id);
       const payment = current.paidAttemptId ? await data.get('payments', current.paidAttemptId) : undefined;
@@ -426,14 +516,16 @@ export class Booking<P> {
       if (override) this.checkChange('resolve', current, override);
       const confirmed: Appointment[] = before.map((session, index) => ({
         ...session, start: slots[index].start, end: slots[index].end, zone: schedule.zone,
+        ...(instructorId ? { instructorId } : {}),
         status: 'confirmed', revision: session.revision + 1,
         calendar: {
           ...session.calendar, event: 'pending', meet: current.service.online ? 'pending' : 'not_requested', dueAt: this.now(),
         },
       }));
       this.checkProgramme(override ? 'resolve' : 'create', current.service, override ? before : [], confirmed);
-      await this.checkLocal(data, schedule, slots);
+      await this.checkLocal(data, schedule, slots, undefined, undefined, instructorId);
       delete current.confirmAt;
+      if (instructorId) current.instructorId = instructorId;
       current.attention = current.attention.filter(item => !['slot_unavailable', 'calendar_unavailable', 'paid_after_expiry_or_cancellation'].includes(item));
       await data.put('purchases', current);
       for (const session of confirmed) await data.put('sessions', session);
@@ -448,6 +540,7 @@ export class Booking<P> {
         }
       }
     });
+    this.deps.onWorkQueued?.();
   }
 
   private async service(id: string) {
@@ -458,21 +551,62 @@ export class Booking<P> {
     return service.data;
   }
 
-  private async checkExternal(schedule: ScheduleRecord, slots: readonly Interval[], excludeEventId?: string) {
+  private shouldReconcileSynced(google: readonly Interval[], existing: readonly Interval[], synced: readonly Interval[]) {
+    if (!this.deps.calendar.listEvents || !this.syncExternal) return false;
+    const staleSynced = synced.some(item => !google.some(busy => overlaps(item, busy)));
+    const uncoveredGoogle = google.some(busy => !synced.some(item => overlaps(busy, item)) && !existing.some(item => overlaps(busy, item)));
+    return staleSynced || uncoveredGoogle;
+  }
+
+  private async reconcileExternal() {
+    if (!this.syncExternal) return;
+    try {
+      await this.syncExternal();
+    } catch {
+      throw new BookingError(503, 'calendar_availability_unavailable');
+    }
+  }
+
+  private async checkExternal(schedule: ScheduleRecord, slots: readonly Interval[], excludeEventId?: string, instructorId?: string) {
     const check = slotChecker(schedule, this.now());
     if (!slots.every(check)) throw new BookingError(409, 'slot_unavailable');
+    const instructor = instructorId ? await this.store.get('instructorSchedules', instructorId) : undefined;
+    const checkInstructor = instructorSlotChecker(schedule, instructor);
+    if (!slots.every(checkInstructor)) throw new BookingError(409, 'slot_unavailable');
     const busy = await Promise.all(slots.map(slot => calendarBusy(this.deps.calendar, slot, excludeEventId)));
+    if (this.deps.calendar.listEvents && this.syncExternal) {
+      const range = { start: Math.min(...slots.map(slot => slot.start)), end: Math.max(...slots.map(slot => slot.end)) };
+      const [synced, existing] = await Promise.all([
+        syncedCalendarConflicts(this.store, range, { excludeEventId }),
+        localConflicts(this.store, range),
+      ]);
+      const flattened = busy.flat();
+      if (this.shouldReconcileSynced(flattened, existing, synced)) {
+        await this.reconcileExternal();
+      }
+    }
     if (slots.some((slot, index) => busy[index].some(item => overlaps(slot, item)))) {
       throw new BookingError(409, 'slot_unavailable');
     }
   }
 
-  private async checkLocal(data: BookingData, schedule: ScheduleRecord, slots: readonly Interval[], excludeSession?: string) {
+  private async checkLocal(
+    data: BookingData,
+    schedule: ScheduleRecord,
+    slots: readonly Interval[],
+    excludeSession?: string,
+    excludeEventId?: string,
+    instructorId?: string,
+  ) {
     const current = await getSchedule(data);
     if (current.revision !== schedule.revision) throw new BookingError(409, 'schedule_changed');
     const check = slotChecker(current, this.now());
+    const instructor = instructorId ? await data.get('instructorSchedules', instructorId) : undefined;
+    const checkInstructor = instructorSlotChecker(current, instructor);
     for (const slot of slots) {
-      if (!check(slot) || (await localConflicts(data, slot, excludeSession)).length > 0) {
+      if (!check(slot) || !checkInstructor(slot) ||
+        (await localConflicts(data, slot, excludeSession)).length > 0 ||
+        (await syncedCalendarConflicts(data, slot, { excludeEventId, excludeSessionId: excludeSession })).length > 0) {
         throw new BookingError(409, 'slot_unavailable');
       }
     }
@@ -491,10 +625,10 @@ export class Booking<P> {
     }
   }
 
-  private appointment(purchaseId: string, clientId: string | undefined, slot: Interval, zone: string): Appointment {
+  private appointment(purchaseId: string, clientId: string | undefined, slot: Interval, zone: string, instructorId?: string): Appointment {
     const id = randomUUID();
     return {
-      ...slot, _id: id, purchaseId, clientId, zone, status: 'awaiting_payment', revision: 0,
+      ...slot, _id: id, purchaseId, clientId, ...(instructorId ? { instructorId } : {}), zone, status: 'awaiting_payment', revision: 0,
       calendar: {
         eventId: id.replaceAll('-', ''), conferenceRequestId: randomUUID(), event: 'not_requested', meet: 'not_requested',
       },
