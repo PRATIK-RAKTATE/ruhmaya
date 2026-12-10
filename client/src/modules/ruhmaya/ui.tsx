@@ -48,6 +48,32 @@ export function Field({ label, error, hint, children }: {
   </div>;
 }
 
+export type FieldGroupProps = {
+  id: string;
+  'aria-invalid'?: true;
+  'aria-describedby'?: string;
+};
+
+export function FieldGroup({ label, error, hint, children }: {
+  label: string; error?: string; hint?: string; children: (props: FieldGroupProps) => ReactNode;
+}) {
+  const id = useId();
+  const describedBy = [hint && id + '-hint', error && id + '-error'].filter(Boolean).join(' ');
+  return <fieldset className="rm-field rm-fieldset">
+    <legend>{label}</legend>
+    {hint && <p className="rm-field-hint" id={id + '-hint'}>{hint}</p>}
+    {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': describedBy || undefined })}
+    {error && <p className="rm-field-error" id={id + '-error'}>{error}</p>}
+  </fieldset>;
+}
+
+export type IntakeAnswer = string | boolean | number | string[];
+export function formatIntakeAnswer(value: IntakeAnswer) {
+  if (Array.isArray(value)) return value.join(', ');
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return String(value);
+}
+
 export function issue(error: unknown, path: string) {
   return error instanceof ApiError ? error.issues.find(entry => entry.path === path)?.message : undefined;
 }

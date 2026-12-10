@@ -34,19 +34,22 @@ export type Target = {
   sessionId?: string;
   ownerId?: string;
   clientId?: string;
+  instructorId?: string;
   serviceId?: string;
   source?: MailSource;
 };
 export type Action =
   | 'availability' | 'purchase:create' | 'purchase:read' | 'checkout'
   | 'client:bookings' | 'session:read' | 'session:reschedule' | 'session:cancel' | 'meet:read'
-  | 'staff:list' | 'staff:read' | 'staff:schedule' | 'staff:resolve'
+  | 'staff:list' | 'staff:read' | 'staff:schedule' | 'instructor:schedule' | 'staff:resolve'
   | 'staff:payment' | 'staff:calendar' | 'email:submit' | 'email:read';
 
 export type Access<P> = {
   buyer(principal: P): Promise<Buyer | undefined>;
   allows(principal: P, action: Action, target: Target): Promise<boolean>;
   acceptedIntake(input: { reference: string; buyer: Buyer; serviceId: string; receiptToken?: string }): Promise<boolean>;
+  instructor?(clientId: string): Promise<string | undefined>;
+  isInstructor?(instructorId: string): boolean;
   approvedEmail?(principal: P, source: MailSource, draft: Draft, target: Target): Promise<boolean>;
   staffLinks?(principal: P, target: Target & { intakeId?: string }): Promise<unknown>;
 };
@@ -57,6 +60,7 @@ export type Purchase = {
   requestKey: string;
   requestHash: string;
   buyer: Buyer;
+  instructorId?: string;
   service: Service;
   intakeId?: string;
   sessionIds: string[];
@@ -85,6 +89,7 @@ export type Appointment = Interval & {
   _id: string;
   purchaseId: string;
   clientId?: string;
+  instructorId?: string;
   zone: string;
   status: AppointmentStatus;
   revision: number;
@@ -99,6 +104,7 @@ export type AppointmentView = {
   status: AppointmentStatus;
   eventStatus: CalendarState['event'];
   meetStatus: CalendarState['meet'];
+  instructorId?: string;
 };
 
 export type Amount = { amountMinor: number; currency: string };
@@ -147,10 +153,86 @@ export type CalendarInput = Interval & {
 export type CalendarResult =
   | { meet: 'not_requested' | 'pending' | 'failed' }
   | { meet: 'ready'; joinUrl: string };
+export type CalendarSyncItem = {
+  eventId: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  transparency: 'opaque' | 'transparent';
+  allDay: boolean;
+  start?: number;
+  end?: number;
+  timeZone: string;
+  summary?: string;
+  meetUrl?: string;
+  etag?: string;
+  updatedAt?: number;
+  sessionId?: string;
+  bookingRevision?: number;
+};
+export type CalendarSyncPage = {
+  calendarId: string;
+  timeZone: string;
+  items: CalendarSyncItem[];
+  nextPageToken?: string;
+  nextSyncToken?: string;
+};
+export type CalendarListOptions = {
+  timeMin?: number;
+  timeMax?: number;
+  syncToken?: string;
+  pageToken?: string;
+  singleEvents?: boolean;
+  showDeleted?: boolean;
+};
+export type ExternalCalendarEvent = {
+  _id: string;
+  calendarId: string;
+  eventId: string;
+  instructorId?: string;
+  sessionId?: string;
+  bookingRevision?: number;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  transparency: 'opaque' | 'transparent';
+  allDay: boolean;
+  start: number;
+  end: number;
+  timeZone: string;
+  summary?: string;
+  meetUrl?: string;
+  etag?: string;
+  updatedAt?: number;
+  syncedAt: number;
+};
+export type CalendarSyncState = {
+  _id: string;
+  calendarId: string;
+  instructorId?: string;
+  timeZone?: string;
+  status: 'idle' | 'ok' | 'failed';
+  syncToken?: string;
+  windowStart?: number;
+  windowEnd?: number;
+  lastAttemptAt?: number;
+  lastSyncedAt?: number;
+  lastError?: string;
+  eventCount: number;
+};
+export type InstructorSchedule = {
+  _id: string;
+  instructorId: string;
+  active: boolean;
+  zone?: string;
+  hours?: { weekday: number; startMinute: number; endMinute: number }[];
+  blocked: { start: number; end: number; reason?: string }[];
+  revision: number;
+  updatedAt: number;
+};
+export type InstructorScheduleInput = Omit<InstructorSchedule, '_id' | 'instructorId' | 'revision' | 'updatedAt'>;
 export interface Calendar {
+  calendarId?: string;
   busy(interval: Interval, excludeEventId?: string): Promise<Interval[]>;
   sync(input: CalendarInput): Promise<CalendarResult>;
   cancel(input: CalendarInput): Promise<void>;
+  listEvents?(options: CalendarListOptions): Promise<CalendarSyncPage>;
 }
 
 export type MailSource = { type: 'intake' | 'enquiry' | 'follow_up' | 'booking'; id: string };
@@ -223,10 +305,12 @@ export type BookingDependencies<P> = {
   catalogue(serviceId: string): Promise<Service | undefined>;
   policy: BookingPolicy;
   calendar: Calendar;
+  calendarSyncIntervalMs?: number;
   gateway?: Gateway;
   mail?: MailProvider;
   publishConfirmations?: boolean;
   now?: () => number;
+  onWorkQueued?: () => void;
 };
 
 export interface BookingConfirmation {
