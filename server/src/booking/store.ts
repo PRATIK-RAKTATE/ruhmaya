@@ -1,5 +1,8 @@
 import type { ClientSession, Db, Filter } from 'mongodb';
-import type { Appointment, AppointmentView, BookingConfirmation, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, Schedule } from './contracts.js';
+import type {
+  Appointment, AppointmentView, BookingConfirmation, CalendarSyncState, ExternalCalendarEvent,
+  InstructorSchedule, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, Schedule,
+} from './contracts.js';
 
 type Collections = {
   purchases: Purchase;
@@ -11,11 +14,14 @@ type Collections = {
   email: MailRecord;
   emailEvents: { _id: string; receipt: MailReceipt };
   schedule: Schedule & { _id: string; revision: number };
+  instructorSchedules: InstructorSchedule;
+  calendarEvents: ExternalCalendarEvent;
+  calendarSync: CalendarSyncState;
 };
 
 export type Collection = keyof Collections;
 export type BookingQuery = Record<string, string | number | boolean | {
-  $gt?: string | number; $lt?: number; $lte?: number; $in?: string[]; $exists?: boolean;
+  $gt?: string | number; $gte?: string | number; $lt?: number; $lte?: number; $ne?: string; $in?: string[]; $exists?: boolean;
 }>;
 type FindOptions = { sort?: Record<string, 1 | -1>; limit?: number };
 
@@ -23,6 +29,7 @@ export interface BookingData {
   get<K extends Collection>(name: K, id: string): Promise<Collections[K] | undefined>;
   find<K extends Collection>(name: K, query?: BookingQuery, options?: FindOptions): Promise<Collections[K][]>;
   put<K extends Collection>(name: K, record: Collections[K]): Promise<void>;
+  remove?<K extends Collection>(name: K, id: string): Promise<void>;
 }
 
 export interface BookingStore extends BookingData {
@@ -54,6 +61,13 @@ class MongoData implements BookingData {
       { upsert: true, session: this.session, ignoreUndefined: true },
     );
   }
+
+  async remove<K extends Collection>(name: K, id: string) {
+    await this.db.collection<Collections[K]>(collectionName(name)).deleteOne(
+      { _id: id } as Filter<Collections[K]>,
+      { session: this.session },
+    );
+  }
 }
 
 /** Use the shared application database and its client. The caller owns connection shutdown. */
@@ -65,6 +79,7 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'purchases', keys: { confirmAt: 1 } },
     { name: 'purchases', keys: { expiresAt: 1 } },
     { name: 'sessions', keys: { status: 1, start: 1, end: 1 } },
+    { name: 'sessions', keys: { instructorId: 1, status: 1, start: 1, end: 1 } },
     { name: 'sessions', keys: { clientId: 1 } },
     { name: 'sessions', keys: { 'calendar.dueAt': 1 } },
     { name: 'confirmations', keys: { published: 1, occurredAt: 1 } },
@@ -73,10 +88,14 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'email', keys: { status: 1, dueAt: 1 } },
     { name: 'email', keys: { 'source.type': 1, 'source.id': 1 } },
     { name: 'email', keys: { 'booking.sessionId': 1, status: 1 } },
+    { name: 'calendarEvents', keys: { calendarId: 1, start: 1, end: 1 } },
+    { name: 'calendarEvents', keys: { status: 1, transparency: 1, start: 1, end: 1 } },
+    { name: 'calendarEvents', keys: { sessionId: 1 } },
+    { name: 'calendarEvents', keys: { instructorId: 1, status: 1, start: 1, end: 1 } },
   ];
   await Promise.all(indexes.map(({ name, keys, unique }) =>
     db.collection(collectionName(name)).createIndex(keys, { unique: unique ?? false })));
-  await Promise.all((['schedule', 'changes', 'paymentEvents', 'emailEvents'] as const).map(async name => {
+  await Promise.all((['schedule', 'instructorSchedules', 'calendarSync', 'changes', 'paymentEvents', 'emailEvents'] as const).map(async name => {
     try { await db.createCollection(collectionName(name)); }
     catch (error) { if (!(error && typeof error === 'object' && 'code' in error && error.code === 48)) throw error; }
   }));

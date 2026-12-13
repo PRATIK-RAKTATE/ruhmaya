@@ -55,12 +55,13 @@ function BookingList({ request }: { request: ApiRequest }) {
     {!read.error && !read.loading && <section className="booking-panel booking-stack" aria-label="Booking list">
       {!items.length && <p>No bookings are available to this account.</p>}
       {items.map(item => <article className="booking-list-row" key={item.purchaseId}>
-        <div><h2>{item.service.name}</h2><small>{item.sessions.length} {item.sessions.length === 1 ? 'session' : 'sessions'}</small></div>
+        <div><h2>{item.service.name}</h2><small>{item.sessions.length} {item.sessions.length === 1 ? 'session' : 'sessions'}{item.sessions[0]?.instructorId ? ` · ${item.sessions[0].instructorId}` : ''}</small></div>
         <div>{item.sessions[0] && <TimeRange {...item.sessions[0]}/>}</div>
         <div className="booking-actions">
           <Status value={item.payment.status}/>
           {!!item.attention.length && <Status value="staff_attention"/>}
           {item.sessions[0] && <Status value={item.sessions[0].status}/>}
+          {item.sessions[0]?.status === 'confirmed' && item.sessions[0].meetStatus !== 'not_requested' && <Status value={item.sessions[0].meetStatus}/>}
         </div>
         <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.purchaseId)} aria-label={'Open booking ' + item.purchaseId}>View <ArrowRight size={16}/></a>
       </article>)}
@@ -216,11 +217,25 @@ function StaffSession({ session, number, integration, purchase, request, onChang
   const canRetry = integration.staff?.role === 'owner' && ['confirmed', 'cancelled'].includes(session.status) &&
     session.eventStatus !== 'not_requested' && (session.eventStatus === 'failed' || session.meetStatus === 'failed' ||
       session.eventStatus === 'pending' || session.meetStatus === 'pending');
+  const calendarProblem = session.eventStatus === 'failed' || session.meetStatus === 'failed';
   return <article className="booking-panel booking-stack" id={anchor}>
-    <div className="booking-row"><h3>Session {number}</h3><Status value={session.status}/></div>
+    <div className="booking-row">
+      <div><h3>Session {number}</h3>{session.instructorId && <small>Instructor · {session.instructorId}</small>}</div>
+      <div className="booking-actions">
+        <Status value={session.status}/>
+        {session.status === 'confirmed' && session.meetStatus !== 'not_requested' && <Status value={session.meetStatus}/>}
+      </div>
+    </div>
     <TimeRange {...session}/>
     <SessionChange session={session} sessionCount={purchase.sessions.length} api={staffApi}
       request={request} onChanged={onChanged} disabled={busy}/>
+    {session.status === 'confirmed' && !instructorMeet && calendar.joinUrl && <div className="booking-actions">
+      <MeetLink url={calendar.joinUrl}/>
+    </div>}
+    {calendarProblem && <div className="booking-actions">
+      <Banner error={calendar.failure ? stateLabel(calendar.failure) : 'Calendar or Google Meet synchronization needs attention.'}/>
+      {canRetry && <Action tone="secondary" disabled={busy} onClick={onRetry}>Retry Calendar / Meet</Action>}
+    </div>}
     {instructorMeet && <>
       <div className="booking-actions"><MeetLink url={calendar.joinUrl}/></div>
       <AppointmentRecording sessionId={session.sessionId} role="instructor" request={request}/>
@@ -236,8 +251,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
           {calendar.nextCheck !== undefined && <div><dt>Next Calendar check</dt><dd>{localTime(calendar.nextCheck, session.zone)} ({session.zone})</dd></div>}
         </dl>
         <div className="booking-actions">
-          {!instructorMeet && <MeetLink url={calendar.joinUrl}/>}
-          {canRetry && <Action tone="secondary" disabled={busy} onClick={onRetry}>Retry Calendar / Meet</Action>}
+          {canRetry && !calendarProblem && <Action tone="secondary" disabled={busy} onClick={onRetry}>Retry Calendar / Meet</Action>}
           {intakeId && (integration.intakePath ? <a className="rm-action rm-action--secondary" href={integration.intakePath(intakeId)}>Linked intake</a> :
             purchase.clientId && integration.historyPath && <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientId)}>Linked intake in client history</a>)}
           {integration.sessionToolsPath && <a className="rm-action rm-action--secondary" href={integration.sessionToolsPath(session.sessionId)}>Session tools</a>}

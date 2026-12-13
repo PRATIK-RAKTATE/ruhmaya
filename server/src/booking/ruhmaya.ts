@@ -7,7 +7,7 @@ import type { HistorySources } from '../ruhmaya/history.js';
 import { Problem } from '../ruhmaya/http.js';
 import type { DeliveryState, SubmissionEmail } from '../ruhmaya/submissions.js';
 import { BookingError } from './contracts.js';
-import type { Access, BookingDependencies, Draft } from './contracts.js';
+import type { Access, BookingDependencies, Calendar, Draft } from './contracts.js';
 import { createBooking, createBookingRouters, createMongoBookingStore, startBookingWorkers } from './index.js';
 import type { BookingStore } from './store.js';
 
@@ -15,11 +15,13 @@ type Caller = Principal | undefined;
 type Operations = ReturnType<typeof createBooking<Caller>>;
 type SubmissionNotice = Parameters<SubmissionEmail['submit']>[0];
 
-export type RuhmayaBookingOptions = Omit<BookingDependencies<Caller>, 'access' | 'catalogue'> & {
+export type RuhmayaBookingOptions = Omit<BookingDependencies<Caller>, 'access' | 'catalogue' | 'calendar'> & {
+  calendar?: Calendar;
   /** Resolve the approved, verified client email from the host identity system. */
   clientEmail?(client: Client): Promise<string | undefined>;
   /** Resolve whether the catalogue service is offered online under the approved booking policy. */
   online(serviceId: string): boolean;
+  isInstructor?(instructorId: string): boolean;
   approvedEmail?: Access<Caller>['approvedEmail'];
   staffLinks?: Access<Caller>['staffLinks'];
   /** Render approved intake/enquiry copy. Submissions owns and verifies the recipient. */
@@ -55,6 +57,9 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
           return principal.kind === 'staff';
         case 'staff:read':
           return actor.kind === 'staff' && await allowed('booking:read');
+        case 'instructor:schedule':
+          return principal.kind === 'staff' &&
+            (principal.role === 'owner' || (principal.role === 'instructor' && target.instructorId === principal.id));
         case 'staff:schedule': case 'staff:resolve': case 'staff:payment': case 'staff:calendar':
           return principal.kind === 'staff' && principal.role === 'owner';
         case 'email:submit':
@@ -73,6 +78,8 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
         ? host.submissions.claimAcceptedForClient({ ...intake, receiptToken })
         : host.submissions.acceptedForClient(intake);
     },
+    instructor: clientId => host.access.assignedInstructor(clientId),
+    isInstructor: options.isInstructor,
     approvedEmail: options.approvedEmail,
     async staffLinks(principal, target) {
       const extra = await options.staffLinks?.(principal, target);
@@ -143,10 +150,20 @@ function submissionEmail(email: Operations['email'], render: NonNullable<Ruhmaya
 }
 
 export async function createRuhmayaBookingFeature(host: FeatureServices, options: RuhmayaBookingOptions) {
+  if (!options.calendar) {
+    throw new Error('Booking requires a Calendar adapter or configured Google Calendar credentials.');
+  }
   const store = options.store ?? (host.db && await createMongoBookingStore(host.db));
   if (!store) throw new Error('Booking requires the shared MongoDB database');
+  let nudge = () => {};
   const operations = createBooking<Caller>(store, {
-    ...options, access: accessAdapter(host, options),
+    ...options,
+    calendar: options.calendar,
+    onWorkQueued: () => {
+      options.onWorkQueued?.();
+      nudge();
+    },
+    access: accessAdapter(host, options),
     async catalogue(id) {
       const parsed = serviceId.safeParse(id);
       if (!parsed.success) return;
@@ -168,7 +185,14 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
     owner: { path: '/booking', router: routers.staff },
     callbacks: { path: '/booking', router: routers.callbacks },
     email: options.submissionNotice ? submissionEmail(operations.email, options.submissionNotice) : undefined,
-    history: historySources(store), close: startBookingWorkers(operations, options.worker),
+    history: historySources(store),
+    close: startBookingWorkers(operations, {
+      ...options.worker,
+      bindNudge: fn => {
+        nudge = fn;
+        options.worker?.bindNudge?.(fn);
+      },
+    }),
   };
   return { feature, ...operations, aladinBooking: aladinBooking(operations.booking) };
 }

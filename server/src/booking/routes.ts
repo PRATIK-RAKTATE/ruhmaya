@@ -42,7 +42,8 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
 
   publicRoutes.get('/availability/:serviceId', async (req, res) => {
     const range = availabilityRange.parse(req.query);
-    res.json(await booking.availability(await principal(req), id.parse(req.params.serviceId), range));
+    const instructorId = id.optional().parse(req.query.instructorId);
+    res.json(await booking.availability(await principal(req), id.parse(req.params.serviceId), range, instructorId));
   });
 
   visitor.use(json);
@@ -97,6 +98,19 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
   });
   staff.put('/schedule', async (req, res) => {
     res.json(await booking.setSchedule(await principal(req), req.body));
+  });
+  staff.get('/instructors/:instructorId/schedule', async (req, res) => {
+    res.json(await booking.readInstructorSchedule(await principal(req), id.parse(req.params.instructorId)));
+  });
+  staff.put('/instructors/:instructorId/schedule', async (req, res) => {
+    res.json(await booking.setInstructorSchedule(await principal(req), id.parse(req.params.instructorId), req.body));
+  });
+  staff.get('/calendar/sync', async (req, res) => {
+    const range = req.query.from || req.query.to ? availabilityRange.parse(req.query) : undefined;
+    res.json(await calendar.readSync(await principal(req), range));
+  });
+  staff.post('/calendar/sync', async (req, res) => {
+    res.json(await calendar.syncNow(await principal(req)));
   });
   staff.post('/sessions/:sessionId/calendar/retry', async (req, res) => {
     await calendar.retry(await principal(req), id.parse(req.params.sessionId));

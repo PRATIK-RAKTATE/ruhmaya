@@ -149,6 +149,7 @@ export class Payments<P> {
     const parsed = observationSchema.safeParse(input);
     if (!parsed.success) throw new BookingError(422, 'invalid_payment_observation');
     const observation = parsed.data;
+    let queuedConfirmation = false;
     const accepted = await this.store.transaction(async data => {
       const event = await data.get('paymentEvents', observation.eventId);
       if (event) {
@@ -200,7 +201,10 @@ export class Payments<P> {
             }
           }
         } else {
-          if (refund === 0) purchase.confirmAt = this.now();
+          if (refund === 0) {
+            purchase.confirmAt = this.now();
+            queuedConfirmation = true;
+          }
           for (const id of purchase.sessionIds) {
             const session = await data.get('sessions', id);
             if (session?.status === 'awaiting_payment') {
@@ -232,6 +236,7 @@ export class Payments<P> {
       return true;
     });
     if (!accepted) throw new BookingError(409, 'payment_observation_mismatch');
+    if (queuedConfirmation) this.deps.onWorkQueued?.();
   }
 }
 

@@ -50,6 +50,8 @@ const errors: Record<string, string> = {
   calendar_availability_unavailable: 'The calendar is temporarily unavailable. Try again shortly.',
   calendar_retry_unavailable: 'Calendar retry is unavailable for this appointment state.',
   calendar_sync_in_progress: 'Calendar sync is still running. Refresh for the latest status.',
+  calendar_sync_unsupported: 'Google Calendar event sync is not configured for this environment.',
+  instructor_not_found: 'The selected instructor account could not be found.',
   checkout_closed: 'Checkout has closed for this purchase. Refresh to see the current status.',
   checkout_provider_unavailable: 'The payment provider is temporarily unavailable. Try again shortly.',
   email_dispatch_in_progress: 'An email is being processed for this session. Try the change again shortly.',
@@ -83,6 +85,8 @@ export function errorMessage(error: unknown) {
 export function stateLabel(value: string) {
   if (value === 'successful') return 'Paid';
   if (value === 'accepted') return 'Accepted by email provider';
+  if (value === 'ok') return 'Synced';
+  if (value === 'idle') return 'Not synced yet';
   const spaced = value.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }

@@ -9,7 +9,9 @@ export * from './contracts.js';
 export { createMongoBookingStore } from './store.js';
 export type { BookingStore, BookingData, BookingQuery, Collection } from './store.js';
 export { createBookingRouters } from './routes.js';
-export { createGoogleCalendar } from './google-calendar.js';
+export { CalendarApiError, createGoogleCalendar } from './google-calendar.js';
+export { createCalendarTokenProvider, loadCalendarConfig } from './calendar-config.js';
+export type { CalendarConfig, CalendarCredentials } from './calendar-config.js';
 
 export function createBooking<P>(store: BookingStore, deps: BookingDependencies<P>) {
   const { policy } = deps;
@@ -22,29 +24,45 @@ export function createBooking<P>(store: BookingStore, deps: BookingDependencies<
   }
   const email = new Email(store, deps);
   const payments = new Payments(store, deps);
-  const booking = new Booking(store, deps, email);
   const calendar = new CalendarSync(store, deps, email);
+  const booking = new Booking(store, deps, email, async () => {
+    const state = await calendar.pullEvents(true);
+    if (state.status === 'failed') throw new Error(state.lastError ?? 'calendar_sync_failed');
+  });
   return { booking, payments, calendar, email };
 }
 
 export function startBookingWorkers<P>(feature: ReturnType<typeof createBooking<P>>, options: {
   pollMs?: number;
   onError?(worker: 'booking' | 'calendar' | 'email'): void;
+  bindNudge?(nudge: () => void): void;
 } = {}) {
   let stopping = false;
   let timer: ReturnType<typeof setTimeout>;
   let active: Promise<void> | undefined;
+  let rerun = false;
   function schedule(delay: number) {
+    clearTimeout(timer);
     timer = setTimeout(() => { active = run(); }, delay).unref();
   }
   async function run() {
+    rerun = false;
     for (const worker of ['booking', 'calendar', 'email'] as const) {
       if (stopping) return;
       try { await feature[worker].runDue(); }
       catch { options.onError?.(worker); }
     }
-    if (!stopping) schedule(options.pollMs ?? 5000);
+    active = undefined;
+    if (!stopping) schedule(rerun ? 0 : (options.pollMs ?? 5000));
   }
+  options.bindNudge?.(() => {
+    if (stopping) return;
+    if (active) {
+      rerun = true;
+      return;
+    }
+    schedule(0);
+  });
   schedule(0);
   return async () => {
     stopping = true;
