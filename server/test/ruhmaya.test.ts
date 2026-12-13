@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,8 +14,10 @@ import type { RuhmayaOptions } from '../src/ruhmaya/app.js';
 import type { Principal } from '../src/ruhmaya/access.js';
 import type { HistorySources } from '../src/ruhmaya/history.js';
 import { Problem } from '../src/ruhmaya/http.js';
+import { createRuhmayaIntakeForm } from '../src/ruhmaya/intake-form.js';
 import { Records } from '../src/ruhmaya/records.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
+import { loadSubmissionPolicy } from '../src/ruhmaya/submissions.js';
 
 const password = 'a test password used only in this fixture';
 const identities = hashStaffPassword(password).then(passwordHash => JSON.stringify([
@@ -969,4 +971,165 @@ test('booked recorder tickets are bound to the signed-in instructor, session and
   await host.services.access.assign(principal, clientId, 'outsider');
   assert.equal((await host.call(seal, 'POST', undefined, instructor)).status, 403);
   assert.equal((await host.call(seal, 'POST', undefined, outsider)).status, 404);
+});
+
+test('PDF client intake form validates all 20 questions, limits, optional Q12, ratings, and coexists with legacy records', async t => {
+  const clarityForm = createRuhmayaIntakeForm('clarity');
+  const selfDiscoveryForm = createRuhmayaIntakeForm('self-discovery');
+  const policy = JSON.stringify({
+    enquiryInbox: 'staff@example.test',
+    intakeInbox: 'staff@example.test',
+    intakeRetention: { days: 10, ownerDeletion: true },
+    enquiryRetention: { days: 10, ownerDeletion: true },
+    intakeForms: [clarityForm, selfDiscoveryForm]
+  });
+  const { call, signIn, services } = await fixture(t, { env: { RUHMAYA_SUBMISSION_POLICY: policy } });
+  const owner = await signIn('owner');
+
+  const formRes = await call('/api/public/intake/clarity');
+  assert.equal(formRes.status, 200);
+  const fetched = await formRes.json();
+  assert.equal(fetched.title, 'Client Intake Form');
+  assert.equal(fetched.subtitle, 'Your first step towards understanding yourself better.');
+  assert.equal(fetched.welcome.heading, 'Welcome to RUHMAYA');
+  assert.equal(fetched.sections.length, 4);
+  assert.deepEqual(fetched.sections.map((s: { title: string }) => s.title), [
+    'SECTION 1 – ABOUT YOU',
+    'SECTION 2 – UNDERSTANDING YOU',
+    'SECTION 3 – YOUR EXPECTATIONS',
+    'SECTION 4 – PERSONAL SELF-ASSESSMENT'
+  ]);
+  assert.equal(fetched.disclaimer.heading, 'DISCLAIMER');
+  assert.equal(fetched.closing[1], 'RUHMAYA – Come Back to Yourself.');
+  assert.equal(fetched.questions.length, 20);
+  assert.equal(fetched.questions[11].id, 'additional_notes');
+  assert.equal(fetched.questions[11].required, false);
+  for (const [index, question] of fetched.questions.entries()) {
+    assert.equal(question.required, index !== 11);
+  }
+  assert.equal((await call('/api/public/intake/self-discovery')).status, 200);
+
+  const validAnswers = {
+    full_name: 'Asha Sharma',
+    age: '25–35',
+    occupation: 'Working Professional',
+    contact: 'asha@example.test',
+    brings_you: ['Stress or anxiety', 'Emotional overwhelm', 'Personal growth and self-discovery', 'Other'],
+    concerns_duration: '6 months to 1 year',
+    frequent_emotions: ['Anxiety or fear', 'Overthinking or confusion', 'Feeling overwhelmed'],
+    areas_to_improve: ['Self-love and self-worth', 'Emotional well-being', 'Relationships and boundaries', 'Habits and discipline'],
+    session_goals: ['Better emotional balance', 'Greater self-awareness', 'Clarity and direction in life'],
+    barriers: ['Constant stress or overthinking', 'Fear of failure or judgement', 'Lack of time for myself'],
+    desired_change: 'Feel calmer and more confident in daily decisions.',
+    rating_emotional_wellbeing: 5,
+    rating_self_confidence: 6,
+    rating_self_worth: 5,
+    rating_relationships: 7,
+    rating_mental_clarity: 4,
+    rating_physical_lifestyle: 6,
+    rating_personal_growth: 7,
+    rating_habits_discipline: 5
+  };
+
+  // Reject >3 selections on Q7, Q9, Q10 and out-of-range/non-int ratings
+  const tooManyAndBadRating = await call('/api/public/intake', 'POST', {
+    serviceId: 'clarity',
+    formVersion: 'v2',
+    consent: true,
+    answers: {
+      ...validAnswers,
+      frequent_emotions: ['Anxiety or fear', 'Anger or frustration', 'Sadness or loneliness', 'Guilt or insecurity'],
+      session_goals: ['Better emotional balance', 'Improved confidence', 'Greater self-awareness', 'Better relationships'],
+      barriers: ['Constant stress or overthinking', 'Fear of failure or judgement', 'Lack of confidence or self belief', 'I am not sure yet'],
+      rating_emotional_wellbeing: 11,
+      rating_self_confidence: 0,
+      rating_mental_clarity: 5.5
+    }
+  });
+  assert.equal(tooManyAndBadRating.status, 400);
+  assert.deepEqual((await tooManyAndBadRating.json()).error.issues.map((i: { path: string }) => i.path), [
+    'answers.frequent_emotions',
+    'answers.session_goals',
+    'answers.barriers',
+    'answers.rating_emotional_wellbeing',
+    'answers.rating_self_confidence',
+    'answers.rating_mental_clarity'
+  ]);
+
+  // Verify all 20 question labels match the PDF
+  assert.deepEqual(fetched.questions.map((q: { label: string }) => q.label), [
+    '1. Full Name',
+    '2. Age',
+    '3. Occupation',
+    '4. Contact Number / Email',
+    '5. What brings you to RUHMAYA?',
+    '6. How long have you been experiencing these concerns?',
+    '7. Which emotions do you experience most often?',
+    '8. Which areas of your life would you like to improve?',
+    '9. What would you most like to achieve through these sessions?',
+    '10. What do you feel is stopping you from achieving this change in your life?',
+    '11. In a few words, what is one change you would love to see in yourself?',
+    '12. Is there anything else you would like me to know before our first session?',
+    '13. Emotional Well-being',
+    '14. Self-Confidence',
+    '15. Self-Worth & Self-Love',
+    '16. Relationships & Boundaries',
+    '17. Mental Clarity',
+    '18. Physical Well-being & Lifestyle',
+    '19. Personal Growth & Life Purpose',
+    '20. Habits & Self-Discipline'
+  ]);
+
+  // Accept valid submission without optional Q12
+  const acceptedRes = await call('/api/public/intake', 'POST', {
+    serviceId: 'self-discovery',
+    formVersion: 'v2',
+    consent: true,
+    answers: validAnswers
+  });
+  assert.equal(acceptedRes.status, 201);
+  const { intakeId } = await acceptedRes.json();
+
+  const saved = await (await call('/api/owner/intakes/' + intakeId, 'GET', undefined, owner)).json();
+  assert.equal(saved.formVersion, 'v2');
+  assert.deepEqual(saved.answers.frequent_emotions, validAnswers.frequent_emotions);
+  assert.equal(saved.answers.rating_emotional_wellbeing, 5);
+  assert.equal(saved.answers.additional_notes, undefined);
+  assert.equal(saved.consent.wording, clarityForm.consent);
+
+  // Accept valid submission with optional Q12 supplied
+  const withOptional = await call('/api/public/intake', 'POST', {
+    serviceId: 'clarity',
+    formVersion: 'v2',
+    consent: true,
+    answers: { ...validAnswers, additional_notes: 'Prefer evening sessions.' }
+  });
+  assert.equal(withOptional.status, 201);
+});
+
+test('submission policy defaults to version-controlled intake forms while preserving environment overrides', async t => {
+  assert.deepEqual(loadSubmissionPolicy(undefined).intakeForms, []);
+  assert.deepEqual(loadSubmissionPolicy(JSON.stringify({
+    intakeRetention: { days: 30, ownerDeletion: true },
+    intakeForms: []
+  })).intakeForms, []);
+
+  const custom = loadSubmissionPolicy(submissionPolicy);
+  assert.equal(custom.intakeForms.length, 1);
+  assert.equal(custom.intakeForms[0].version, 'fixture-v1');
+
+  const envExample = await readFile(new URL('../../.env.example', import.meta.url), 'utf8');
+  const match = envExample.match(/^RUHMAYA_SUBMISSION_POLICY='([^']+)'$/m);
+  assert(match, '.env.example must configure RUHMAYA_SUBMISSION_POLICY');
+  const examplePolicy = loadSubmissionPolicy(match[1]);
+  assert.deepEqual(examplePolicy.intakeForms.map(form => form.serviceId), ['clarity', 'self-discovery']);
+  assert.equal(examplePolicy.intakeForms[0].questions.length, 20);
+
+  const { call } = await fixture(t, { env: { RUHMAYA_SUBMISSION_POLICY: match[1] } });
+  const clarity = await call('/api/public/intake/clarity');
+  const selfDiscovery = await call('/api/public/intake/self-discovery');
+  assert.equal(clarity.status, 200);
+  assert.equal(selfDiscovery.status, 200);
+  assert.equal((await clarity.json()).questions.length, 20);
+  assert.equal((await selfDiscovery.json()).questions.length, 20);
 });

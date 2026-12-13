@@ -3,14 +3,15 @@ import { api } from './api.js';
 import { Link, useNavigation } from './navigation.js';
 import type { PageProps } from './routes.js';
 import { paths } from './routes.js';
-import { Action, ActionLink, Facts, Notice, Page, Panel, RequestError, dateTime, formatStatus, useFormAction, useResource } from './ui.js';
+import { Action, ActionLink, Facts, Notice, Page, Panel, RequestError, dateTime, formatIntakeAnswer, formatStatus, useFormAction, useResource } from './ui.js';
+import type { IntakeAnswer } from './ui.js';
 
 type Kind = 'intakes' | 'enquiries';
 type Delivery = { state: 'pending' | 'accepted' | 'delivered' | 'failed' | 'unconfigured'; code?: string };
 type RecordBase = { _id: string; createdAt: number; expiresAt?: string; delivery: Delivery; canDelete?: boolean };
 type Intake = RecordBase & {
   kind: 'intake'; clientId: string; serviceId: string; formVersion: string;
-  consent: { acceptedAt: number; wording: string }; answers: Record<string, string | boolean>;
+  consent: { acceptedAt: number; wording: string }; answers: Record<string, IntakeAnswer>;
 };
 type Enquiry = RecordBase & { kind: 'enquiry'; name: string; email: string; areaOfInterest: string; message: string };
 type Submission = Intake | Enquiry;
@@ -85,7 +86,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
         </Panel>
         {record.kind === 'intake' && <Panel title="Intake answers">
           {Object.keys(record.answers).length ? <Facts items={Object.entries(record.answers).map(([key, value]) =>
-            [key, typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value])}/> : <p>No answers were supplied.</p>}
+            [key, formatIntakeAnswer(value)])}/> : <p>No answers were supplied.</p>}
         </Panel>}
         <Panel title="Email notification">
           <Facts items={[[ 'Delivery state', <DeliveryStatus delivery={record.delivery}/> ]]}/>

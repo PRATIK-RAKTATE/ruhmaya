@@ -10,7 +10,8 @@ import { paths } from './routes.js';
 import type { PageProps } from './routes.js';
 import { clientSignIn, useSessions } from './session.js';
 import type { ClientAccess } from './session.js';
-import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource } from './ui.js';
+import { Action, ActionLink, Field, FieldGroup, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource } from './ui.js';
+import type { IntakeAnswer } from './ui.js';
 
 export type Service = {
   id: string; name: string; description: string | null; amountMinor: number; currency: 'INR';
@@ -66,18 +67,62 @@ export function EnquiryPage() {
   </Page>;
 }
 
-type QuestionBase = { id: string; label: string; required: boolean };
-type Question = QuestionBase & ({ type: 'text'; maxLength: number } | { type: 'choice'; options: string[] } | { type: 'boolean' });
-type IntakeForm = { serviceId: string; version: string; consent: string; questions: Question[] };
-type Answers = Record<string, string | boolean>;
+type QuestionBase = {
+  id: string;
+  label: string;
+  required: boolean;
+  sectionId?: string;
+  description?: string;
+  placeholder?: string;
+};
+type Question = QuestionBase & (
+  | { type: 'short_text'; maxLength: number }
+  | { type: 'text'; maxLength: number }
+  | { type: 'choice'; options: string[] }
+  | { type: 'multi_choice'; options: string[]; minSelections?: number; maxSelections?: number }
+  | { type: 'rating'; min: number; max: number }
+  | { type: 'boolean' }
+);
+type FormSection = {
+  id: string;
+  title: string;
+  description?: string;
+  scaleTitle?: string;
+  scale?: string[];
+};
+type IntakeForm = {
+  serviceId: string;
+  version: string;
+  title?: string;
+  subtitle?: string;
+  welcome?: { heading: string; body: string };
+  sections?: FormSection[];
+  consent: string;
+  disclaimer?: { heading: string; paragraphs: string[] };
+  closing?: string[];
+  questions: Question[];
+};
+type Answers = Record<string, IntakeAnswer>;
 const hasAnswer = (answers: Answers, id: string) => Object.hasOwn(answers, id);
 
 function compatibleAnswers(form: IntakeForm, answers: Answers) {
   return Object.fromEntries(form.questions.flatMap(question => {
     if (!hasAnswer(answers, question.id)) return [];
     const value = answers[question.id];
-    const valid = question.type === 'boolean' ? typeof value === 'boolean'
-      : typeof value === 'string' && (question.type === 'choice' ? question.options.includes(value) : value.length <= question.maxLength);
+    let valid = false;
+    if (question.type === 'boolean') {
+      valid = typeof value === 'boolean';
+    } else if (question.type === 'choice') {
+      valid = typeof value === 'string' && question.options.includes(value);
+    } else if (question.type === 'multi_choice') {
+      valid = Array.isArray(value) &&
+        value.every(item => typeof item === 'string' && question.options.includes(item)) &&
+        (question.maxSelections === undefined || value.length <= question.maxSelections);
+    } else if (question.type === 'rating') {
+      valid = typeof value === 'number' && Number.isInteger(value) && value >= question.min && value <= question.max;
+    } else {
+      valid = typeof value === 'string' && value.length <= question.maxLength;
+    }
     return valid ? [[question.id, value]] : [];
   }));
 }
@@ -93,6 +138,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   const [revision, refresh] = useState(0);
   const [answers, setAnswers] = useState<Answers>({});
   const [consentVersion, setConsentVersion] = useState<string>();
+  const [closingCopy, setClosingCopy] = useState<string[]>();
   const [receipt, setReceipt] = useState(() => onAccepted ? undefined : receipts.get(serviceId));
   const action = useFormAction();
   const form = useResource(signal => receipt ? Promise.resolve(undefined)
@@ -101,6 +147,8 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     const booking = paths.book(serviceId);
     return <div className="rm-stack">
       <Notice tone="success"><strong>Intake received</strong><p>Reference {receipt.intakeId}</p></Notice>
+      {closingCopy?.length ? <div className="rm-intake-closing">{closingCopy.map((line, idx) =>
+        <p key={idx} className={idx === closingCopy.length - 1 ? 'rm-intake-brand-line' : undefined}>{line}</p>)}</div> : null}
       {onAccepted ? null : schedulingEligible && navigation.available(booking)
         ? <div className="rm-actions"><ActionLink href={booking}>Continue to booking</ActionLink></div>
         : <p className="rm-muted">Online booking is currently unavailable.</p>}
@@ -114,7 +162,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   const current = form.data;
   const visibleAnswers = compatibleAnswers(current, answers);
 
-  function change(id: string, value?: string | boolean) {
+  function change(id: string, value?: IntakeAnswer) {
     setAnswers(previous => {
       const next = { ...compatibleAnswers(current, previous) };
       if (value === undefined) delete next[id];
@@ -123,9 +171,111 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     });
   }
 
+  function toggleMultiChoice(question: Extract<Question, { type: 'multi_choice' }>, option: string, checked: boolean) {
+    setAnswers(previous => {
+      const next = { ...compatibleAnswers(current, previous) };
+      const existing = Array.isArray(next[question.id]) ? next[question.id] as string[] : [];
+      if (checked) {
+        if (existing.includes(option)) return next;
+        if (question.maxSelections !== undefined && existing.length >= question.maxSelections) return next;
+        next[question.id] = question.options.filter(item => item === option || existing.includes(item));
+      } else {
+        const updated = existing.filter(item => item !== option);
+        if (updated.length) next[question.id] = updated;
+        else delete next[question.id];
+      }
+      return next;
+    });
+  }
+
+  function renderQuestion(question: Question) {
+    const fieldError = issue(action.error, 'answers.' + question.id);
+    const hint = [question.description, question.required ? undefined : 'Optional'].filter(Boolean).join(' · ') || undefined;
+    if (question.type === 'short_text') {
+      return <Field key={question.id} label={question.label} hint={hint} error={fieldError}>
+        {props => <input {...props} type="text" required={question.required} maxLength={question.maxLength}
+          placeholder={question.placeholder} readOnly={action.pending}
+          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
+          onChange={event => change(question.id, event.target.value)}/>}
+      </Field>;
+    }
+    if (question.type === 'text') {
+      return <Field key={question.id} label={question.label} hint={hint} error={fieldError}>
+        {props => <textarea {...props} rows={3} required={question.required} maxLength={question.maxLength}
+          placeholder={question.placeholder} readOnly={action.pending}
+          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
+          onChange={event => change(question.id, event.target.value)}/>}
+      </Field>;
+    }
+    if (question.type === 'boolean') {
+      return <Field key={question.id} label={question.label} hint={hint} error={fieldError}>
+        {props => <select {...props} required={question.required} disabled={action.pending}
+          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
+          onChange={event => change(question.id, event.target.value === '' ? undefined : event.target.value === 'true')}>
+          <option value="">Choose an answer</option>
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>}
+      </Field>;
+    }
+    if (question.type === 'choice') {
+      const selected = hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : undefined;
+      return <FieldGroup key={question.id} label={question.label} hint={hint} error={fieldError}>
+        {groupProps => <div className="rm-choice-list">
+          {question.options.map((option, index) => <label key={option} className="rm-choice-option">
+            <input type="radio" name={groupProps.id} value={option} checked={selected === option}
+              required={question.required} disabled={action.pending}
+              aria-invalid={index === 0 ? groupProps['aria-invalid'] : undefined}
+              aria-describedby={groupProps['aria-describedby']}
+              onChange={() => change(question.id, option)}/>
+            <span>{option}</span>
+          </label>)}
+        </div>}
+      </FieldGroup>;
+    }
+    if (question.type === 'multi_choice') {
+      const raw = visibleAnswers[question.id];
+      const selected = Array.isArray(raw) ? raw : [];
+      const atLimit = question.maxSelections !== undefined && selected.length >= question.maxSelections;
+      return <FieldGroup key={question.id} label={question.label} hint={hint} error={fieldError}>
+        {groupProps => <div className="rm-choice-list">
+          {question.options.map((option, index) => {
+            const isChecked = selected.includes(option);
+            return <label key={option} className="rm-choice-option">
+              <input type="checkbox" value={option} checked={isChecked}
+                disabled={action.pending || (!isChecked && atLimit)}
+                aria-invalid={index === 0 ? groupProps['aria-invalid'] : undefined}
+                aria-describedby={groupProps['aria-describedby']}
+                onChange={event => toggleMultiChoice(question, option, event.target.checked)}/>
+              <span>{option}</span>
+            </label>;
+          })}
+        </div>}
+      </FieldGroup>;
+    }
+    const currentScore = typeof visibleAnswers[question.id] === 'number' ? visibleAnswers[question.id] as number : undefined;
+    const scores = Array.from({ length: question.max - question.min + 1 }, (_, index) => question.min + index);
+    return <FieldGroup key={question.id} label={question.label} hint={hint} error={fieldError}>
+      {groupProps => <div className="rm-rating-block">
+        <span className="rm-rating-caption">Rate: {question.min}–{question.max}</span>
+        <div className="rm-rating-scale">
+          {scores.map((score, index) => <label key={score} className="rm-rating-option">
+            <input type="radio" name={groupProps.id} value={score} checked={currentScore === score}
+              required={question.required} disabled={action.pending}
+              aria-invalid={index === 0 ? groupProps['aria-invalid'] : undefined}
+              aria-describedby={groupProps['aria-describedby']}
+              onChange={() => change(question.id, score)}/>
+            <span>{score}</span>
+          </label>)}
+        </div>
+      </div>}
+    </FieldGroup>;
+  }
+
   return <form className="rm-form" noValidate onSubmit={event => {
     const submittedAnswers = Object.fromEntries(Object.entries(visibleAnswers).filter(([, value]) =>
-      typeof value === 'boolean' || value.trim() !== ''));
+      typeof value === 'boolean' || typeof value === 'number' ||
+      (Array.isArray(value) ? value.length > 0 : value.trim() !== '')));
     void action.perform(async signal => {
       const result = await api<IntakeReceipt>('/api/public/intake', {
         method: 'POST', signal, audience: client.status === 'ready' ? 'client' : undefined,
@@ -133,6 +283,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
       });
       const accepted = { ...result, receiptToken: client.status === 'ready' ? undefined : result.receiptToken };
       receipts.accept(accepted);
+      setClosingCopy(current.closing);
       setReceipt(accepted);
       onAccepted?.(accepted);
       setAnswers({});
@@ -146,27 +297,41 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     } });
   }}>
     {revision > 0 && <Notice>The form has been updated or reloaded. Review the questions and confirm consent again.</Notice>}
+    {(current.title || current.subtitle) && <div className="rm-intake-head">
+      {current.title && <h2>{current.title}</h2>}
+      {current.subtitle && <p className="rm-muted">{current.subtitle}</p>}
+    </div>}
+    {current.welcome && <section className="rm-intake-welcome" aria-label={current.welcome.heading}>
+      <h3>{current.welcome.heading}</h3>
+      <p>{current.welcome.body}</p>
+    </section>}
     <RequestError error={action.error}/>
-    {current.questions.map(question => <Field key={question.id} label={question.label}
-      hint={question.required ? undefined : 'Optional'} error={issue(action.error, 'answers.' + question.id)}>
-      {props => question.type === 'text'
-        ? <textarea {...props} rows={3} required={question.required} maxLength={question.maxLength} readOnly={action.pending}
-          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
-          onChange={event => change(question.id, event.target.value)}/>
-        : <select {...props} required={question.required} disabled={action.pending}
-          value={hasAnswer(visibleAnswers, question.id) ? String(visibleAnswers[question.id]) : ''}
-          onChange={event => change(question.id, event.target.value === '' ? undefined
-            : question.type === 'boolean' ? event.target.value === 'true' : event.target.value)}>
-          <option value="">Choose an answer</option>
-          {question.type === 'boolean' ? <><option value="true">Yes</option><option value="false">No</option></>
-            : question.options.map(option => <option key={option}>{option}</option>)}
-        </select>}
-    </Field>)}
+    {current.sections?.length ? current.sections.map(section => {
+      const questions = current.questions.filter(question => question.sectionId === section.id);
+      if (!questions.length) return null;
+      return <section key={section.id} className="rm-intake-section" aria-label={section.title}>
+        <div className="rm-intake-section-head">
+          <h3>{section.title}</h3>
+          {section.description && <p className="rm-muted">{section.description}</p>}
+          {(section.scaleTitle || section.scale?.length) && <div className="rm-intake-scale-legend">
+            {section.scaleTitle && <strong>{section.scaleTitle}</strong>}
+            {section.scale?.map((line, idx) => <p key={idx}>{line}</p>)}
+          </div>}
+        </div>
+        <div className="rm-stack">{questions.map(renderQuestion)}</div>
+      </section>;
+    }) : current.questions.map(renderQuestion)}
+    {current.disclaimer && <section className="rm-intake-disclaimer" aria-label={current.disclaimer.heading}>
+      <h3>{current.disclaimer.heading}</h3>
+      {current.disclaimer.paragraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)}
+    </section>}
     <Field label={current.consent} error={issue(action.error, 'consent')}>
       {props => <input {...props} type="checkbox" required disabled={action.pending} checked={consentVersion === current.version}
         onChange={event => setConsentVersion(event.target.checked ? current.version : undefined)}/>}
     </Field>
     <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Submitting…' : 'Submit intake'}</Action></div>
+    {current.closing?.length ? <div className="rm-intake-closing">{current.closing.map((line, idx) =>
+      <p key={idx} className={idx === current.closing!.length - 1 ? 'rm-intake-brand-line' : undefined}>{line}</p>)}</div> : null}
   </form>;
 }
 

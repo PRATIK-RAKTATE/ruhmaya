@@ -7,7 +7,8 @@ import type { PageProps } from './routes.js';
 import { useSessions } from './session.js';
 import { invalidateThreadAssignment } from './thread-events.js';
 import { clientIdPattern } from './staff-pages.js';
-import { Action, ActionLink, Facts, Field, Notice, Page, Panel, RequestError, dateTime, formatStatus, issue, money, useFormAction, useResource } from './ui.js';
+import { Action, ActionLink, Facts, Field, Notice, Page, Panel, RequestError, dateTime, formatIntakeAnswer, formatStatus, issue, money, useFormAction, useResource } from './ui.js';
+import type { IntakeAnswer } from './ui.js';
 
 type Preference = {
   key: string; value: string; updatedAt: number;
@@ -22,7 +23,7 @@ type Session = {
 };
 type History = {
   clientId: string; instructorId?: string | null;
-  intake: { intakeId: string; serviceId: string; acceptedAt: number; formVersion?: string; answers?: Record<string, string | boolean> }[];
+  intake: { intakeId: string; serviceId: string; acceptedAt: number; formVersion?: string; answers?: Record<string, IntakeAnswer> }[];
   sessions: Session[];
   payments: { purchaseId: string; paymentId: string; amountMinor: number; currency: string; status: string }[];
   preferences: Preference[];
@@ -169,7 +170,7 @@ function HistoryView({ clientId, audience, canAssign }: { clientId: string; audi
           {history.intake.length ? <ul className="rm-record-list">{history.intake.map(record => <li key={record.intakeId}>
             <div><strong>{formatStatus(record.serviceId)}</strong><p>{dateTime(record.acceptedAt)}</p></div>
             {record.answers && <details><summary>View answers</summary>
-              <Facts items={Object.entries(record.answers).map(([key, value]) => [key, typeof value === 'boolean' ? value ? 'Yes' : 'No' : value])}/>
+              <Facts items={Object.entries(record.answers).map(([key, value]) => [key, formatIntakeAnswer(value)])}/>
             </details>}
             {canAssign && <ActionLink href={paths.ownerIntake(record.intakeId)} tone="secondary">Open intake record</ActionLink>}
           </li>)}</ul> : <p>No intake records are available.</p>}
