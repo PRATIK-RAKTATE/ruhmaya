@@ -113,9 +113,18 @@ function slotFitsHours(zone: string, windows: { weekday: number; startMinute: nu
   });
 }
 
-export async function localConflicts(data: BookingData, range: Interval, excludeSessionId?: string) {
-  const sessions = await data.find('sessions', { status: 'confirmed', start: { $lt: range.end }, end: { $gt: range.start } });
-  return sessions.filter(session => session._id !== excludeSessionId);
+export async function localConflicts(data: BookingData, range: Interval, now: number,
+  options: { excludeSessionId?: string; excludePurchaseId?: string } = {}) {
+  const sessions = (await data.find('sessions', {
+    status: { $in: ['confirmed', 'awaiting_payment', 'confirmation_pending'] },
+    start: { $lt: range.end }, end: { $gt: range.start },
+  })).filter(session => session._id !== options.excludeSessionId && session.purchaseId !== options.excludePurchaseId);
+  const pending = [...new Set(sessions.filter(session => session.status !== 'confirmed').map(session => session.purchaseId))];
+  if (!pending.length) return sessions;
+  const purchases = await data.find('purchases', { _id: { $in: pending }, holdsSlot: true });
+  const holds = new Set(purchases.filter(purchase => purchase.unpaidClosedAt === undefined &&
+    ((purchase.holdUntil ?? purchase.expiresAt) > now && purchase.expiresAt > now || purchase.confirmAt !== undefined)).map(purchase => purchase._id));
+  return sessions.filter(session => session.status === 'confirmed' || holds.has(session.purchaseId));
 }
 
 export async function syncedCalendarConflicts(

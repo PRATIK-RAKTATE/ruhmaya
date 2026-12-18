@@ -3,7 +3,7 @@ import { scopedKey } from '../brainer/security.js';
 import { actorOf } from './access.js';
 import type { Access, Principal } from './access.js';
 import type { Chat } from './chat.js';
-import type { ServiceId } from './catalogue.js';
+import type { OfferId } from './catalogue.js';
 import { forbidden, id, missing, text } from './http.js';
 import type { RecordBase, Records } from './records.js';
 import type { Submissions } from './submissions.js';
@@ -11,7 +11,7 @@ import type { Submissions } from './submissions.js';
 type ClientSource = { clientId: string };
 type SessionSource = ClientSource & { sessionId: string };
 export type Appointment = SessionSource & {
-  purchaseId: string; serviceId: ServiceId; startsAt: string | null; timeZone: string | null; status: string;
+  purchaseId: string; serviceId: OfferId; startsAt: string | null; timeZone: string | null; status: string;
 };
 export type Payment = ClientSource & {
   purchaseId: string; paymentId: string; amountMinor: number; currency: string; status: string;

@@ -141,22 +141,23 @@ test('authorised catalogue edit changes the next public read and quote', async t
   const { call, signIn, services } = await fixture(t);
   const initial = await (await call('/api/public/services')).json();
   assert.deepEqual(initial.map((row: { id: string; amountMinor: number }) => [row.id, row.amountMinor]), [
-    ['clarity', 99_900], ['self-discovery', 399_900], ['progress', 119_900]
+    ['clarity-online', 99_900], ['clarity-in-person', 120_000], ['self-discovery-online', 399_900],
+    ['self-discovery-in-person', 399_900], ['progress-online', 119_900], ['progress-in-person', 140_000]
   ]);
   assert.equal(initial[0].durationMinutes, 45);
-  assert.equal(initial[1].sessionCount, 4);
-  assert.equal(initial[1].programmeWeeks, 4);
-  assert.equal(initial[1].durationMinutes, null);
-  assert.equal(initial[2].priceBasis, null);
-  assert.equal(initial[2].schedulingEligible, false);
-  const path = '/api/owner/services/clarity';
+  assert.equal(initial[2].sessionCount, 4);
+  assert.equal(initial[2].programmeWeeks, 4);
+  assert.equal(initial[2].durationMinutes, 45);
+  assert.equal(initial[4].priceBasis, 'session');
+  assert(initial.every((row: { schedulingEligible: boolean }) => row.schedulingEligible));
+  const path = '/api/owner/services/clarity-online';
   const update = { amountMinor: 109_900, description: 'Updated clarity description.' };
   assert.equal((await call(path, 'PATCH', update)).status, 401);
   assert.equal((await call(path, 'PATCH', update, await signIn('outsider'))).status, 403);
   const owner = await signIn('owner');
   assert.equal((await call(path, 'PATCH', { amountMinor: -1 }, owner)).status, 400);
   assert.equal((await call(path, 'PATCH', update, owner)).status, 200);
-  assert.equal((await (await call('/api/public/services/clarity')).json()).description, update.description);
+  assert.equal((await (await call('/api/public/services/clarity-online')).json()).description, update.description);
   assert.equal((await services.catalogue.quote('clarity')).amountMinor, update.amountMinor);
 });
 
@@ -669,13 +670,14 @@ test('MongoDB persists parallel session consent decisions and withdrawal across 
 
 test('MongoDB shares Brainer lifecycle and persists staff sessions, catalogue edits and submissions across restarts', { skip: !mongoUri }, async t => {
   const env = {
-    BRAINER_MODE: 'production', MONGODB_URI: mongoUri, MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
+    BRAINER_MODE: 'production', RUHMAYA_ORIGIN: 'https://ruhmaya.example.test',
+    MONGODB_URI: mongoUri, MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
     RUHMAYA_SUBMISSION_POLICY: submissionPolicy
   };
   const first = await fixture(t, { env: { ...env, RUHMAYA_SUBMISSION_POLICY: undefined } });
   const owner = await first.signIn('owner');
   assert(owner.startsWith('__Host-ruhmaya_staff='));
-  assert.equal((await first.call('/api/owner/services/clarity', 'PATCH', { amountMinor: 88_800 }, owner)).status, 200);
+  assert.equal((await first.call('/api/owner/services/clarity-online', 'PATCH', { amountMinor: 88_800 }, owner)).status, 200);
   const receipt = await (await first.call('/api/public/enquiries', 'POST', validEnquiry)).json();
   const database = first.services.db;
   assert(database);
@@ -701,6 +703,7 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
   const clientId = randomUUID();
   const otherId = randomUUID();
   const meet = 'https://meet.google.com/abc-defg-hij';
+  const ownerEmail = 'owner@example.test';
   const mail = new Map<string, { subject: string; text: string; to: string }>();
   const disabledOwner = {
     async outcome() { return undefined; },
@@ -708,7 +711,8 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
   };
   const host = await fixture(t, {
     env: {
-      BRAINER_MODE: 'production', MONGODB_URI: mongoUri,
+      BRAINER_MODE: 'production', RUHMAYA_ORIGIN: 'https://ruhmaya.example.test',
+      RUHMAYA_OWNER_EMAIL: ownerEmail, MONGODB_URI: mongoUri,
       MONGODB_DATABASE: 'ruhmaya_agent1_test_' + randomUUID().replaceAll('-', ''),
       RUHMAYA_SUBMISSION_POLICY: submissionPolicy
     },
@@ -726,7 +730,6 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
         return source.type === 'follow_up' && draft.to === validEnquiry.email && draft.subject === 'Approved follow-up';
       },
       clientEmail: async () => validEnquiry.email,
-      online: () => true,
       calendar: { async busy() { return []; }, async sync() { return { meet: 'ready', joinUrl: meet }; }, async cancel() {} },
       gateway: {
         async createCheckout(quote) { return { providerAttemptId: 'fixture-' + quote.attemptId, url: 'https://checkout.example.test/' + quote.attemptId }; },
@@ -743,7 +746,7 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
       },
       submissionNotice: notice => ({ subject: 'Staff submission', text: notice.ownerPath }),
       policy: {
-        flow: 'pay_before_confirmation_without_hold', unpaidMinutes: 60, maxPaymentAttempts: 3, reminderBeforeMinutes: 60,
+        flow: 'pay_before_confirmation_without_hold', unpaidMinutes: 60, maxPaymentAttempts: 3, reminderBeforeMinutes: [60],
         change: () => true,
         notices: notice => [{
           recipientKey: 'visitor',
@@ -768,7 +771,7 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
       inferencePolicy: () => undefined,
       publicContent: {
         enquiryPath: '/contact', answers: [],
-        offeringQuestions: [{ offeringId: 'clarity', questions: ['Clarity'] }],
+        offeringQuestions: [{ offeringId: 'clarity-online', questions: ['Clarity'] }],
         catalogue: async () => (await host.services.catalogue.list()).map(service => ({ ...service, offeringPath: '/offerings/' + service.id }))
       },
       sources: { async resolve() { return undefined; } },
@@ -888,10 +891,13 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
   now = Date.parse(start) - 60 * 60 * 1000;
   const reminder = await waitFor(async () => [...mail.values()].find(draft => draft.subject === 'reminder'), Boolean);
   assert.equal(reminder?.to, validEnquiry.email);
-  assert.equal(reminder?.text, ['Clarity', start, zone, meet].join(' '));
-  assert.equal([...mail.values()].filter(draft => draft.subject === 'confirmation').length, 1);
+  assert.equal(reminder?.text, ['Ruhmaya Clarity Session', start, zone, meet].join(' '));
+  assert.deepEqual(
+    [...mail.values()].filter(draft => draft.subject === 'confirmation').map(draft => draft.to).sort(),
+    [ownerEmail, validEnquiry.email].sort()
+  );
   assert.equal([...mail.values()].filter(draft => draft.subject === 'Approved follow-up').length, 0);
-  assert.equal((await call('/api/owner/services/clarity', 'PATCH', { amountMinor: 109_900 }, owner)).status, 200);
+  assert.equal((await call('/api/owner/services/clarity-online', 'PATCH', { amountMinor: 109_900 }, owner)).status, 200);
   assert.equal((await result(first.purchaseId)).payment.amountMinor, 99_900);
   const newPurchase = await purchase('2027-01-04T08:00:00.000Z');
   assert.equal(newPurchase.payment.amountMinor, 109_900);
@@ -989,7 +995,8 @@ test('PDF client intake form validates all 20 questions, limits, optional Q12, r
   const formRes = await call('/api/public/intake/clarity');
   assert.equal(formRes.status, 200);
   const fetched = await formRes.json();
-  assert.equal(fetched.title, 'Client Intake Form');
+  assert.equal(fetched.title, 'Client Onboarding Form');
+  assert.equal(fetched.version, 'v3');
   assert.equal(fetched.subtitle, 'Your first step towards understanding yourself better.');
   assert.equal(fetched.welcome.heading, 'Welcome to RUHMAYA');
   assert.equal(fetched.sections.length, 4);
@@ -1034,7 +1041,7 @@ test('PDF client intake form validates all 20 questions, limits, optional Q12, r
   // Reject >3 selections on Q7, Q9, Q10 and out-of-range/non-int ratings
   const tooManyAndBadRating = await call('/api/public/intake', 'POST', {
     serviceId: 'clarity',
-    formVersion: 'v2',
+    formVersion: 'v3',
     consent: true,
     answers: {
       ...validAnswers,
@@ -1083,7 +1090,7 @@ test('PDF client intake form validates all 20 questions, limits, optional Q12, r
   // Accept valid submission without optional Q12
   const acceptedRes = await call('/api/public/intake', 'POST', {
     serviceId: 'self-discovery',
-    formVersion: 'v2',
+    formVersion: 'v3',
     consent: true,
     answers: validAnswers
   });
@@ -1091,7 +1098,7 @@ test('PDF client intake form validates all 20 questions, limits, optional Q12, r
   const { intakeId } = await acceptedRes.json();
 
   const saved = await (await call('/api/owner/intakes/' + intakeId, 'GET', undefined, owner)).json();
-  assert.equal(saved.formVersion, 'v2');
+  assert.equal(saved.formVersion, 'v3');
   assert.deepEqual(saved.answers.frequent_emotions, validAnswers.frequent_emotions);
   assert.equal(saved.answers.rating_emotional_wellbeing, 5);
   assert.equal(saved.answers.additional_notes, undefined);
@@ -1100,7 +1107,7 @@ test('PDF client intake form validates all 20 questions, limits, optional Q12, r
   // Accept valid submission with optional Q12 supplied
   const withOptional = await call('/api/public/intake', 'POST', {
     serviceId: 'clarity',
-    formVersion: 'v2',
+    formVersion: 'v3',
     consent: true,
     answers: { ...validAnswers, additional_notes: 'Prefer evening sessions.' }
   });
@@ -1122,7 +1129,7 @@ test('submission policy defaults to version-controlled intake forms while preser
   const match = envExample.match(/^RUHMAYA_SUBMISSION_POLICY='([^']+)'$/m);
   assert(match, '.env.example must configure RUHMAYA_SUBMISSION_POLICY');
   const examplePolicy = loadSubmissionPolicy(match[1]);
-  assert.deepEqual(examplePolicy.intakeForms.map(form => form.serviceId), ['clarity', 'self-discovery']);
+  assert.deepEqual(examplePolicy.intakeForms.map(form => form.serviceId), ['clarity', 'self-discovery', 'progress']);
   assert.equal(examplePolicy.intakeForms[0].questions.length, 20);
 
   const { call } = await fixture(t, { env: { RUHMAYA_SUBMISSION_POLICY: match[1] } });

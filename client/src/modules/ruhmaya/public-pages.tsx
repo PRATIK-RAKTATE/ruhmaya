@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { validContact } from '../../../../server/src/ruhmaya/contact-validation.js';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { validateEnquiryText } from '../../../../server/src/ruhmaya/enquiry-validation.js';
 import { api, ApiError } from './api.js';
@@ -7,9 +8,9 @@ import { useIntakeReceipts } from './intake-receipts.js';
 import type { IntakeReceipt } from './intake-receipts.js';
 import { useNavigation } from './navigation.js';
 import { paths } from './routes.js';
-import type { PageProps } from './routes.js';
-import { clientSignIn, useSessions } from './session.js';
-import type { ClientAccess } from './session.js';
+import { SessionOfferings } from './SessionOfferings.js';
+import { contact, offerings } from './content/index.js';
+import { useSessions } from './session.js';
 import { Action, ActionLink, Field, FieldGroup, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource } from './ui.js';
 import type { IntakeAnswer } from './ui.js';
 
@@ -19,11 +20,12 @@ export type Service = {
   programmeWeeks: number | null; intakeRequired: boolean | null; schedulingEligible: boolean; pendingTerms: string[];
 };
 
+// Labels and the "I am interested in" options are the client's (content/contact.ts, plan §3.7).
 const enquiryFields = [
-  { key: 'name', label: 'Your name', length: undefined, autoComplete: 'name' },
-  { key: 'email', label: 'Email address', length: 254, autoComplete: 'email' },
-  { key: 'areaOfInterest', label: 'Area of interest', length: undefined },
-  { key: 'message', label: 'Your message', length: 5000 }
+  { key: 'name', label: contact.form.name, length: undefined, autoComplete: 'name' },
+  { key: 'email', label: contact.form.email, length: 254, autoComplete: 'email' },
+  { key: 'areaOfInterest', label: contact.form.interest, length: undefined },
+  { key: 'message', label: contact.form.message, length: 5000 }
 ] as const;
 
 export function EnquiryForm() {
@@ -55,9 +57,14 @@ export function EnquiryForm() {
     {enquiryFields.map(({ key, label, length, ...field }) => <Field key={key} label={label} error={issue(action.error, key)}>
       {props => key === 'message'
         ? <textarea {...props} name={key} required maxLength={length} rows={5} readOnly={action.pending}/>
+        : key === 'areaOfInterest'
+        ? <select {...props} name={key} required defaultValue="" disabled={action.pending}>
+          <option value="" disabled/>
+          {contact.form.interests.map(option => <option key={option}>{option}</option>)}
+        </select>
         : <input {...props} {...field} name={key} required maxLength={length} readOnly={action.pending} type={key === 'email' ? 'email' : 'text'}/>}
     </Field>)}
-    <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Sending…' : 'Send enquiry'}</Action></div>
+    <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Sending…' : contact.form.submit}</Action></div>
   </form>;
 }
 
@@ -127,6 +134,18 @@ function compatibleAnswers(form: IntakeForm, answers: Answers) {
   }));
 }
 
+function IntakeToast({ message }: { message: string }) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(false), 6500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return visible ? <div className="rm-intake-toast" role="alert">
+    <span>{message}</span>
+    <button type="button" aria-label="Dismiss notification" onClick={() => setVisible(false)}>×</button>
+  </div> : null;
+}
+
 export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true }: {
   serviceId: string;
   onAccepted?: (receipt: { serviceId: string; intakeId: string; receiptToken?: string }) => void;
@@ -136,6 +155,9 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   const receipts = useIntakeReceipts();
   const navigation = useNavigation();
   const [revision, refresh] = useState(0);
+  const [step, setStep] = useState(0);
+  const [validate, setValidate] = useState(0);
+  const stepHeading = useRef<HTMLDivElement>(null);
   const [answers, setAnswers] = useState<Answers>({});
   const [consentVersion, setConsentVersion] = useState<string>();
   const [closingCopy, setClosingCopy] = useState<string[]>();
@@ -162,7 +184,58 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   const current = form.data;
   const visibleAnswers = compatibleAnswers(current, answers);
 
+  const pages: { section?: FormSection; questions: Question[] }[] = [];
+  const sections = current.sections ?? [];
+  for (const section of [...sections, undefined]) {
+    const questions = current.questions.filter(question => section
+      ? question.sectionId === section.id
+      : !sections.some(item => item.id === question.sectionId));
+    const size = questions.every(question => question.type === 'rating') ? 4 : 2;
+    for (let i = 0; i < questions.length; i += size) {
+      pages.push({ section, questions: questions.slice(i, i + size) });
+    }
+  }
+  const page = pages[step];
+  const section = page?.section;
+
+  function goToStep(next: number) {
+    setValidate(0);
+    setStep(next);
+    requestAnimationFrame(() => {
+      stepHeading.current?.focus({ preventScroll: true });
+      stepHeading.current?.scrollIntoView({ block: 'start' });
+    });
+  }
+
+  function questionError(question: Question, check = Boolean(validate)) {
+    const value = visibleAnswers[question.id];
+    if (check) {
+      const empty = value === undefined || (typeof value === 'string' && !value.trim()) ||
+        (Array.isArray(value) && !value.length);
+      if (empty && question.required) {
+        if (question.type === 'rating') return 'Select a rating.';
+        if (question.type === 'choice' || question.type === 'multi_choice') return 'Select an option.';
+        return 'Please enter an answer.';
+      }
+      if (!empty && question.id === 'contact' && typeof value === 'string' && !validContact(value.trim(), 254)) {
+        return 'Please enter a valid mobile number or email.';
+      }
+      if (!empty && Array.isArray(value) && question.type === 'multi_choice' &&
+          question.minSelections && value.length < question.minSelections) {
+        return `Select at least ${question.minSelections} options.`;
+      }
+    }
+    return issue(action.error, 'answers.' + question.id);
+  }
+
+  const invalidQuestion = page?.questions.find(question => questionError(question));
+  const consentError = !page && validate && consentVersion !== current.version
+    ? 'Please confirm consent before submitting.' : issue(action.error, 'consent');
+  const toast = invalidQuestion ? invalidQuestion.label + ' — ' + questionError(invalidQuestion)
+    : consentError || (action.error instanceof Error ? action.error.message : undefined);
+
   function change(id: string, value?: IntakeAnswer) {
+    action.setError(undefined);
     setAnswers(previous => {
       const next = { ...compatibleAnswers(current, previous) };
       if (value === undefined) delete next[id];
@@ -172,6 +245,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   }
 
   function toggleMultiChoice(question: Extract<Question, { type: 'multi_choice' }>, option: string, checked: boolean) {
+    action.setError(undefined);
     setAnswers(previous => {
       const next = { ...compatibleAnswers(current, previous) };
       const existing = Array.isArray(next[question.id]) ? next[question.id] as string[] : [];
@@ -189,7 +263,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   }
 
   function renderQuestion(question: Question) {
-    const fieldError = issue(action.error, 'answers.' + question.id);
+    const fieldError = questionError(question);
     const hint = [question.description, question.required ? undefined : 'Optional'].filter(Boolean).join(' · ') || undefined;
     if (question.type === 'short_text') {
       return <Field key={question.id} label={question.label} hint={hint} error={fieldError}>
@@ -272,16 +346,32 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     </FieldGroup>;
   }
 
-  return <form className="rm-form" noValidate onSubmit={event => {
+  return <form className="rm-form rm-intake-wizard" noValidate onSubmit={event => {
+    event.preventDefault();
+    if (page) {
+      if (page.questions.some(question => questionError(question, true))) {
+        setValidate(value => value + 1);
+        focusValidation(event.currentTarget);
+        return;
+      }
+      action.setError(undefined);
+      goToStep(step + 1);
+      return;
+    }
+    if (consentVersion !== current.version) {
+      setValidate(value => value + 1);
+      focusValidation(event.currentTarget);
+      return;
+    }
     const submittedAnswers = Object.fromEntries(Object.entries(visibleAnswers).filter(([, value]) =>
       typeof value === 'boolean' || typeof value === 'number' ||
       (Array.isArray(value) ? value.length > 0 : value.trim() !== '')));
     void action.perform(async signal => {
       const result = await api<IntakeReceipt>('/api/public/intake', {
         method: 'POST', signal, audience: client.status === 'ready' ? 'client' : undefined,
-        body: { serviceId, formVersion: current.version, consent: consentVersion === current.version, answers: submittedAnswers }
+        body: { serviceId: current.serviceId, formVersion: current.version, consent: consentVersion === current.version, answers: submittedAnswers }
       });
-      const accepted = { ...result, receiptToken: client.status === 'ready' ? undefined : result.receiptToken };
+      const accepted = { ...result, serviceId, receiptToken: client.status === 'ready' ? undefined : result.receiptToken };
       receipts.accept(accepted);
       setClosingCopy(current.closing);
       setReceipt(accepted);
@@ -289,7 +379,10 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
       setAnswers({});
       setConsentVersion(undefined);
     }, { event, onError(error) {
+      const invalid = pages.findIndex(item => item.questions.some(question => issue(error, 'answers.' + question.id)));
+      if (invalid >= 0) goToStep(invalid);
       if (!issue(error, 'formVersion')) return;
+      setStep(0);
       setAnswers(visibleAnswers);
       setConsentVersion(undefined);
       action.setError(undefined);
@@ -297,83 +390,77 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     } });
   }}>
     {revision > 0 && <Notice>The form has been updated or reloaded. Review the questions and confirm consent again.</Notice>}
-    {(current.title || current.subtitle) && <div className="rm-intake-head">
-      {current.title && <h2>{current.title}</h2>}
-      {current.subtitle && <p className="rm-muted">{current.subtitle}</p>}
-    </div>}
-    {current.welcome && <section className="rm-intake-welcome" aria-label={current.welcome.heading}>
-      <h3>{current.welcome.heading}</h3>
+    <div className="rm-step-head" ref={stepHeading} tabIndex={-1}>
+      <div className="rm-row">
+        <strong>{current.title ?? 'Intake'}</strong>
+        <span>Step {step + 1} of {pages.length + 1}</span>
+      </div>
+      <progress aria-label="Intake progress" value={step + 1} max={pages.length + 1}/>
+      {step === 0 && current.subtitle && <p className="rm-muted">{current.subtitle}</p>}
+    </div>
+    {step === 0 && current.welcome && <details className="rm-intake-welcome">
+      <summary>{current.welcome.heading}</summary>
       <p>{current.welcome.body}</p>
-    </section>}
-    <RequestError error={action.error}/>
-    {current.sections?.length ? current.sections.map(section => {
-      const questions = current.questions.filter(question => question.sectionId === section.id);
-      if (!questions.length) return null;
-      return <section key={section.id} className="rm-intake-section" aria-label={section.title}>
-        <div className="rm-intake-section-head">
-          <h3>{section.title}</h3>
-          {section.description && <p className="rm-muted">{section.description}</p>}
-          {(section.scaleTitle || section.scale?.length) && <div className="rm-intake-scale-legend">
-            {section.scaleTitle && <strong>{section.scaleTitle}</strong>}
-            {section.scale?.map((line, idx) => <p key={idx}>{line}</p>)}
-          </div>}
-        </div>
-        <div className="rm-stack">{questions.map(renderQuestion)}</div>
-      </section>;
-    }) : current.questions.map(renderQuestion)}
-    {current.disclaimer && <section className="rm-intake-disclaimer" aria-label={current.disclaimer.heading}>
-      <h3>{current.disclaimer.heading}</h3>
-      {current.disclaimer.paragraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)}
-    </section>}
-    <Field label={current.consent} error={issue(action.error, 'consent')}>
-      {props => <input {...props} type="checkbox" required disabled={action.pending} checked={consentVersion === current.version}
-        onChange={event => setConsentVersion(event.target.checked ? current.version : undefined)}/>}
-    </Field>
-    <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Submitting…' : 'Submit intake'}</Action></div>
-    {current.closing?.length ? <div className="rm-intake-closing">{current.closing.map((line, idx) =>
-      <p key={idx} className={idx === current.closing!.length - 1 ? 'rm-intake-brand-line' : undefined}>{line}</p>)}</div> : null}
+    </details>}
+    {toast && <IntakeToast key={step + ':' + validate + ':' + toast} message={toast}/>}
+    {page ? <section key={step} className="rm-intake-section">
+      {section && <div className="rm-intake-section-head">
+        <h3>{section.title}</h3>
+        {section.description && <p className="rm-muted">{section.description}</p>}
+        {(section.scaleTitle || section.scale?.length) && <div className="rm-intake-scale-legend">
+          {section.scaleTitle && <strong>{section.scaleTitle}</strong>}
+          {section.scale?.map(line => <p key={line}>{line}</p>)}
+        </div>}
+      </div>}
+      <div className="rm-stack">{page.questions.map(renderQuestion)}</div>
+    </section> : <>
+      {current.disclaimer && <section className="rm-intake-disclaimer" aria-label={current.disclaimer.heading}>
+        <h3>{current.disclaimer.heading}</h3>
+        {current.disclaimer.paragraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)}
+      </section>}
+      <Field label={current.consent} error={consentError}>
+        {props => <input {...props} type="checkbox" required disabled={action.pending} checked={consentVersion === current.version}
+          onChange={event => setConsentVersion(event.target.checked ? current.version : undefined)}/>}
+      </Field>
+      {current.closing?.length ? <div className="rm-intake-closing">{current.closing.map((line, idx) =>
+        <p key={idx} className={idx === current.closing!.length - 1 ? 'rm-intake-brand-line' : undefined}>{line}</p>)}</div> : null}
+    </>}
+    <div className="rm-actions">
+      {step > 0 && <Action tone="secondary" disabled={action.pending} onClick={() => {
+        action.setError(undefined);
+        goToStep(step - 1);
+      }}>Back</Action>}
+      <Action type="submit" disabled={action.pending}>
+        {page ? 'Continue' : action.pending ? 'Submitting…' : 'Submit intake'}
+      </Action>
+    </div>
   </form>;
 }
 
-export function IntakePage({ params }: PageProps) {
-  const serviceId = params.serviceId;
-  const service = useResource(signal => api<Service>('/api/public/services/' + encodeURIComponent(serviceId), { signal }), serviceId);
-  const access = useResource(signal => api<ClientAccess | null>('/api/public/client-access', { signal }), 'client-access');
-  const { client, restoreClient } = useSessions();
-  const signIn = access.data && clientSignIn(access.data, paths.intake(serviceId));
-  const checkingClient = !!access.data && client.status === 'loading';
-  const clientError = access.data && client.status === 'error' ? client.error : undefined;
-  const ready = !access.loading && !access.error && !checkingClient && !clientError &&
-    (!access.data?.signInBeforeIntake || client.status === 'ready');
-  return <Page title={service.data ? service.data.name + ' intake' : 'Client intake'} back={{ href: paths.services, label: 'Services' }} narrow>
-    <div className="rm-panel">
-      {service.loading || access.loading ? <Notice>Loading service…</Notice>
-        : service.error || access.error ? <RequestError error={service.error ?? access.error}/>
-          : ready ? <IntakeFields key={serviceId + ':' + (client.status === 'ready' ? client.account.id : 'visitor')} serviceId={serviceId}
-            schedulingEligible={service.data?.schedulingEligible}/>
-            : checkingClient ? <Notice>Checking your session…</Notice>
-              : clientError ? <><RequestError error={clientError}/><Action tone="secondary" onClick={() => void restoreClient()}>Try again</Action></>
-                : signIn ? <div className="rm-stack"><p>Sign in before filling out this form so your intake is available when you book.</p>
-                  <div className="rm-actions"><ActionLink href={signIn}>Sign in to continue</ActionLink></div></div>
-                  : <Notice>Client sign-in is unavailable.</Notice>}
-    </div>
-  </Page>;
-}
+const sessionPrices = new Map<string, number>([
+  ...[...offerings.clarity.priceRows, ...offerings.progress.priceRows].map(row =>
+    [row.offerId, Number(row.price.replace(/\D/g, '')) * 100] as const),
+  ...Object.values(offerings.selfDiscovery.formatChoice.offers).map(offer =>
+    [offer.offerId, Number(offerings.selfDiscovery.amount.replace(/\D/g, '')) * 100] as const)
+]);
 
 export function ServiceCatalogue() {
   const navigation = useNavigation();
   const [revision, refresh] = useState(0);
   const result = useResource(async signal => {
-    const services = await api<Service[]>('/api/public/services', { signal });
-    return Promise.all(services.map(async service => {
-      const intake = service.intakeRequired === true && await api<IntakeForm>('/api/public/intake/' + encodeURIComponent(service.id), { signal })
-        .then(() => true, error => { signal.throwIfAborted(); if (error instanceof ApiError && [404, 503].includes(error.status)) return false; throw error; });
-      return { ...service, intake };
-    }));
+    return api<Service[]>('/api/public/services', { signal });
   }, 'services', revision);
   if (result.loading) return <Notice>Loading services…</Notice>;
   if (!result.data) return <><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></>;
   if (!result.data.length) return <Notice>There are no services available.</Notice>;
+  const standard = result.data.length === sessionPrices.size && result.data.every(service =>
+    sessionPrices.get(service.id) === service.amountMinor && service.durationMinutes === 45 &&
+    service.schedulingEligible && navigation.available(paths.book(service.id)));
+  if (standard) {
+    return <div className="rm-home">
+      <SessionOfferings/>
+    </div>;
+  }
   return <div className="rm-service-grid">{result.data.map(service => {
     const booking = paths.book(service.id);
     const bookable = service.schedulingEligible && navigation.available(booking);
@@ -386,13 +473,15 @@ export function ServiceCatalogue() {
       {!service.schedulingEligible && <p className="rm-muted">Booking terms are pending.</p>}
       <div className="rm-actions">
         {bookable && <ActionLink href={booking}>View booking times</ActionLink>}
-        {service.intake && <ActionLink href={paths.intake(service.id)} tone="secondary">Start intake</ActionLink>}
-        {!bookable && !service.intake && <ActionLink href={paths.enquiry} tone="secondary">Enquire</ActionLink>}
+        {!bookable && <ActionLink href={paths.enquiry} tone="secondary">Enquire</ActionLink>}
       </div>
     </Panel>;
   })}</div>;
 }
 
 export function ServicesPage() {
-  return <Page title="Services"><ServiceCatalogue/></Page>;
+  return <div className="rm-services-page">
+    <h1 className="rm-visually-hidden">Services</h1>
+    <ServiceCatalogue/>
+  </div>;
 }

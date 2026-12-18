@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { ArrowRight, CalendarDays } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, LockKeyhole } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Link } from '../ruhmaya/navigation.js';
 import { Action } from '../ruhmaya/ui.js';
-import type { AcceptedIntake, ApiRequest, BookingIntegration, PurchaseResult, Service } from './contracts.js';
+import type { ApiRequest, BookingIntegration, PurchaseResult, Service } from './contracts.js';
 import { bookingReturnParam, saveBookingHandoff, takeBookingHandoff } from './sign-in-handoff.js';
 import { recheckSlots, serviceAvailabilityPath, SlotPicker } from './SlotPicker.js';
 import type { SelectedSlot } from './SlotPicker.js';
@@ -23,33 +23,57 @@ export function BookPage({ serviceId, signInReturn, integration = {} }: {
   useEffect(() => {
     if (!signInReturn || (read.data && !bookable)) takeBookingHandoff(signInReturn, serviceId);
   }, [signInReturn, serviceId, read.data, bookable]);
-  return <BookingSurface>
+  const groups = new Map<string, Service[]>();
+  for (const service of read.data ?? []) {
+    const key = service.programme ?? service.id;
+    const group = groups.get(key) ?? [];
+    group.push(service);
+    groups.set(key, group);
+  }
+  return <BookingSurface className="booking-appointment">
     <PageHeading title="Book an appointment">Choose a service and find a time that works for you.</PageHeading>
     <ReadFeedback loading={read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={read.refresh} label="services"/>
     {read.data && <div className="booking-two-column">
-      <section className="booking-panel booking-stack booking-service-panel">
-        <h2>Choose a service</h2>
+      <details key={serviceId} className="booking-panel booking-service-panel" open={!bookable}>
+        <summary>
+          <span>{bookable ? selected.name : 'Choose a service'}</span>
+          {bookable && <span>{selected.format === 'in_person' ? 'In-Person' : 'Online'} · {money(selected.amountMinor, selected.currency)}</span>}
+        </summary>
         {serviceId && !selected && <Banner error="This service could not be found. Choose an available service below."/>}
         {read.data.length === 0 && <p>There are no services available.</p>}
-        {read.data.map(service => <div className="booking-service" key={service.id} data-selected={service.id === selected?.id}>
-          <div className="booking-stack booking-compact">
+        {Array.from(groups, ([key, offers]) => {
+          const [first] = offers;
+          const active = offers.find(offer => offer.id === selected?.id);
+          const service = active ?? first;
+          return <div className="booking-service" key={key} data-selected={!!active}>
             <h3>{service.name}</h3>
-            {service.description && <p>{service.description}</p>}
             <p className="booking-metadata">
               {service.durationMinutes && <span>{service.durationMinutes} min per session</span>}
               {service.sessionCount && <span>{service.sessionCount} {service.sessionCount === 1 ? 'session' : 'sessions'}</span>}
               {service.programmeWeeks && <span>{service.programmeWeeks} weeks</span>}
             </p>
-            {!!service.pendingTerms.length && <p><small>Terms pending · {service.pendingTerms.map(stateLabel).join(', ')}</small></p>}
-          </div>
-          <div className="booking-service-action">
-            <strong>{money(service.amountMinor, service.currency)} {service.priceBasis && <small> / {service.priceBasis}</small>}</strong>
-            {canBook(service) ? service.id === selected?.id ? <span className="booking-selected">Selected</span> :
-              <Link className="rm-action rm-action--secondary" href={bookingPaths.service(service.id)} aria-label={'Choose ' + service.name}>Choose</Link>
-              : <small>Online booking unavailable</small>}
-          </div>
-        </div>)}
-      </section>
+            <div className="booking-formats">
+              {offers.map(offer => {
+                const format = offer.format === 'online' ? 'Online' : offer.format === 'in_person' ? 'In-Person' : offer.name;
+                const chosen = offer.id === selected?.id;
+                const label = <>
+                  <span>{format}</span>
+                  <strong>{money(offer.amountMinor, offer.currency)}</strong>
+                  {chosen && <Check size={16} aria-label="Selected"/>}
+                </>;
+                return canBook(offer) ? <Link key={offer.id} className="booking-format"
+                  href={bookingPaths.service(offer.id)} aria-current={chosen ? 'page' : undefined}
+                  aria-label={offer.name + ', ' + format + ', ' + money(offer.amountMinor, offer.currency)}>
+                  {label}
+                </Link> : <div key={offer.id} className="booking-format">
+                  {format} · Online booking unavailable
+                  <small>{offer.pendingTerms.map(stateLabel).join(', ')}</small>
+                </div>;
+              })}
+            </div>
+          </div>;
+        })}
+      </details>
       {bookable && <PurchasePicker key={identity + ':' + selected.id} service={selected} signInReturn={signInReturn}
         integration={integration} request={request}/>}
       {!bookable && <aside className="booking-panel booking-summary">
@@ -71,8 +95,6 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
 }) {
   const count = service.sessionCount!;
   const [selected, setSelected] = useState<SelectedSlot[]>([]);
-  const [intake, setIntake] = useState<AcceptedIntake>();
-  const [rejectedIntake, setRejectedIntake] = useState<string>();
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState<string>();
@@ -80,16 +102,13 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
   const [unavailableSlots, setUnavailableSlots] = useState<SelectedSlot[]>([]);
   const intentKey = useRef<string | undefined>(undefined);
   const command = useCommand();
-  const imported = integration.acceptedIntake?.serviceId === service.id ? integration.acceptedIntake : undefined;
-  const receipt = intake ?? (imported?.intakeId !== rejectedIntake ? imported : undefined);
-  const canCreate = selected.length === count && (!service.intakeRequired || !!receipt);
+  const canCreate = selected.length === count;
   const identity = integration.client;
   const clientState = identity?.state;
   const requiresSignIn = clientState === 'anonymous' ||
-    (error instanceof ApiError && (error.status === 401 || error.code === 'booking_identity_required'));
+    (error instanceof ApiError && (error.status === 401));
   const servicePath = bookingPaths.service(service.id);
   const signIn = integration.clientSignIn?.(servicePath);
-  const Intake = integration.Intake;
 
   useEffect(() => {
     if (!signInReturn || clientState === 'loading' || clientState === 'error') return;
@@ -133,14 +152,7 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
     if (slots.length === count) setUnavailableSlots([]);
   }
 
-  function accept(received: AcceptedIntake) {
-    if (received.serviceId !== service.id) return;
-    intentKey.current = undefined;
-    setIntake(received);
-    setError(undefined);
-  }
-
-  const inputs = JSON.stringify([selected.map(slot => slot.start), receipt?.intakeId, receipt?.receiptToken]);
+  const inputs = JSON.stringify(selected.map(slot => slot.start));
   const lastInputs = useRef(inputs);
   function submit() {
     if (!canCreate || identity?.state !== 'authenticated') return;
@@ -151,22 +163,14 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
       lastInputs.current = inputs;
       const result = await request<PurchaseResult>(`${clientApi}/purchases`, { method: 'POST', signal, body: {
         requestKey: intentKey.current, serviceId: service.id, starts: selected.map(slot => slot.start),
-        intakeId: receipt?.intakeId, intakeReceiptToken: receipt?.receiptToken,
       } });
       if (signal.aborted) return;
-      integration.clearIntake?.(service.id);
       const target = bookingPaths.result(result.purchaseId);
       if (integration.navigate) integration.navigate(target);
       else window.location.assign(target);
     }, async (failure, signal) => {
       setError(failure);
       if (!(failure instanceof ApiError)) return;
-      if (failure.code === 'accepted_intake_required') {
-        setRejectedIntake(receipt?.intakeId);
-        integration.clearIntake?.(service.id);
-        setIntake(undefined);
-        intentKey.current = undefined;
-      }
       if (failure.code === 'slot_unavailable' || failure.code === 'schedule_changed') {
         const valid = await recheckSlots(request, service.id, selected, signal);
         if (signal.aborted) return;
@@ -180,24 +184,20 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
     });
   }
 
+  const formatLabel = service.format === 'online' ? 'Online' : service.format === 'in_person' ? 'In-Person' : undefined;
   const busy = command.busy || checkingReturn;
   return <div className="booking-picker-layout">
     <section className="booking-panel booking-stack booking-dates-panel">
-      <h2>Choose {count === 1 ? 'a date and time' : 'four appointment times'}</h2>
+      <h2 tabIndex={-1}>Choose {count === 1 ? 'a date and time' : 'four appointment times'}</h2>
       {count > 1 && <p>Choose a time for each session. You can select appointments across different dates.</p>}
       <SlotPicker request={request} availabilityPath={serviceAvailabilityPath(service.id)} selected={selected}
         select={changeSlots} count={count} refresh={refresh} disabled={busy}/>
     </section>
-    {service.intakeRequired && <section className="booking-panel booking-stack booking-intake-panel">
-      <h2>Intake</h2>
-      {receipt ? <p role="status">Intake accepted.</p> :
-        identity?.state === 'loading' ? <p role="status">Checking your sign-in…</p> :
-          identity?.state === 'authenticated' && Intake ? <Intake serviceId={service.id} onAccepted={accept}/> :
-            <p>Sign in before completing your intake.</p>}
-    </section>}
     <aside className="booking-panel booking-summary booking-stack">
       <CalendarDays size={22} aria-hidden="true"/><h2>Your booking</h2>
       <p><strong>{service.name}</strong> · {count} {count === 1 ? 'session' : 'sessions'}</p>
+      {service.description && <p className="booking-muted">{service.description}</p>}
+      {formatLabel && !service.description?.includes(formatLabel) && <p className="booking-selected">{formatLabel}</p>}
       {selected.length > 0 && <ol className="booking-selection">
         {selected.map(slot => <li key={slot.start}>
           <TimeRange {...slot}/>
@@ -221,7 +221,6 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
         <Action disabled={!canCreate || busy || identity?.state !== 'authenticated'} onClick={submit}>
           {command.busy ? 'Checking your booking…' : 'Review and pay'} <ArrowRight size={17} aria-hidden="true"/>
         </Action>}
-      {requiresSignIn && signIn && receipt && <small>You may need to submit your intake again after signing in.</small>}
       {requiresSignIn && !signIn && <p className="booking-muted">Client sign-in is currently unavailable.</p>}
       {identity?.state === 'unconfigured' && <p>Online client access is currently unavailable.</p>}
       {identity?.state === 'error' && <div><Banner error="Client access could not be checked."/>

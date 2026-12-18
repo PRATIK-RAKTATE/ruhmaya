@@ -16,6 +16,7 @@
     "test:integration": "npm run test:integration -w server",
     "start": "npm start -w server",
     "dev": "npm run dev -w server",
+    "dev:booking": "BRAINER_MODE=memory BRAINER_HOST=127.0.0.1 BRAINER_PORT=${BRAINER_DEV_API_PORT:-3021} RUHMAYA_SUBMISSION_POLICY='{\"intakeRetention\":{\"days\":1,\"ownerDeletion\":true}}' RUHMAYA_DEPLOYMENT_MODULE=server/scripts/local-booking.mjs node --import ./server/register-tsx.mjs server/src/index.ts",
     "dev:client": "npm run dev -w client",
     "copy": "node scripts/copy.mjs",
     "copy:drop-in": "npm run build && node scripts/copy.mjs --drop-in"

@@ -1,11 +1,12 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import { createRuhmayaApp } from './ruhmaya/app.js';
+import { createRuhmayaApp, loadRuhmayaServerConfig } from './ruhmaya/app.js';
 import { loadRuhmayaDeployment } from './ruhmaya/deployment.js';
 import { logger } from './brainer/observe.js';
 
 const telemetry = process.env.OTEL_EXPORTER_OTLP_ENDPOINT ? new NodeSDK({ serviceName: 'brainer-management' }) : undefined;
 telemetry?.start();
 try {
+  loadRuhmayaServerConfig(process.env);
   const hostApp = await createRuhmayaApp(await loadRuhmayaDeployment(process.env));
   try {
     const port = Number(process.env.BRAINER_PORT ?? process.env.PORT ?? 3000);

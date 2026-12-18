@@ -24,29 +24,30 @@ export function SignInPage({ search }: PageProps) {
     navigation.navigate(target || paths.staff, true);
   }, [staff, requested, navigation]);
 
-  if (staff.status === 'loading' || staff.status === 'ready') return <Page title="Staff sign-in" narrow><Notice>Checking staff session…</Notice></Page>;
-  return <Page title="Staff sign-in" intro="Use your RUHMAYA staff account to open the workspace." narrow>
-    <div className="rm-panel">
-      <form className="rm-form" onSubmit={event => {
-        const fields = new FormData(event.currentTarget);
-        void action.perform(async signal => {
-          await signIn(String(fields.get('username')), String(fields.get('password')), signal);
-        }, { event });
-      }}>
-        {expired && <Notice>Your session expired. Sign in again to continue.</Notice>}
-        {action.error instanceof ApiError && action.error.status === 401 ? <Notice tone="error">The username or password was incorrect.</Notice>
-          : action.error instanceof ApiError && action.error.status === 429 ? <Notice tone="error">Too many attempts. Try signing in again later.</Notice>
-            : <RequestError error={action.error}/>}
-        <Field label="Username" error={issue(action.error, 'username')}>
-          {props => <input {...props} name="username" autoComplete="username" autoCapitalize="none" required maxLength={254}/>}
-        </Field>
-        <Field label="Password" error={issue(action.error, 'password')}>
-          {props => <input {...props} name="password" type="password" autoComplete="current-password" required maxLength={512}/>}
-        </Field>
-        <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Signing in…' : 'Sign in'}</Action></div>
-      </form>
-    </div>
-  </Page>;
+  const checking = staff.status === 'loading' || staff.status === 'ready';
+  return <div className="rm-staff-signin">
+    <Page title="Staff sign-in" intro={checking ? undefined : 'Use your RUHMAYA staff account to open the workspace.'} narrow>
+      {checking ? <Notice>Checking staff session…</Notice> :
+        <form className="rm-form" onSubmit={event => {
+          const fields = new FormData(event.currentTarget);
+          void action.perform(async signal => {
+            await signIn(String(fields.get('username')), String(fields.get('password')), signal);
+          }, { event });
+        }}>
+          {expired && <Notice>Your session expired. Sign in again to continue.</Notice>}
+          {action.error instanceof ApiError && action.error.status === 401 ? <Notice tone="error">The username or password was incorrect.</Notice>
+            : action.error instanceof ApiError && action.error.status === 429 ? <Notice tone="error">Too many attempts. Try signing in again later.</Notice>
+              : <RequestError error={action.error}/>}
+          <Field label="Username" error={issue(action.error, 'username')}>
+            {props => <input {...props} name="username" autoComplete="username" autoCapitalize="none" required maxLength={254}/>}
+          </Field>
+          <Field label="Password" error={issue(action.error, 'password')}>
+            {props => <input {...props} name="password" type="password" autoComplete="current-password" required maxLength={512}/>}
+          </Field>
+          <div className="rm-actions"><Action type="submit" disabled={action.pending}>{action.pending ? 'Signing in…' : 'Sign in'}</Action></div>
+        </form>}
+    </Page>
+  </div>;
 }
 
 export function StaffPage() {

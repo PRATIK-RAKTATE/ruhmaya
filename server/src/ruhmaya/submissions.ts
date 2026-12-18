@@ -1,3 +1,4 @@
+import { validContact } from './contact-validation.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { logger } from '../brainer/observe.js';
@@ -9,8 +10,8 @@ import type { EnquiryTextField } from './enquiry-validation.js';
 import { email, forbidden, id, missing, text, unavailable } from './http.js';
 import { recent, ttl } from './records.js';
 import type { RecordBase, RecordTable, Records } from './records.js';
-import type { ServiceId } from './catalogue.js';
-import { serviceId } from './catalogue.js';
+import type { ProgrammeId } from './catalogue.js';
+import { programmeId } from './catalogue.js';
 import { createRuhmayaIntakeForm } from './intake-form.js';
 
 const questionBase = {
@@ -22,6 +23,12 @@ const questionBase = {
   placeholder: text(200).optional()
 };
 const choice = text(200);
+const contact = (maxLength: number) => z.unknown().transform((input, ctx) => {
+  const value = typeof input === 'string' ? input.trim() : '';
+  if (validContact(value, maxLength)) return value;
+  ctx.addIssue({ code: 'custom', message: 'Please enter a valid mobile number or email.', params: { code: 'invalid_contact' } });
+  return z.NEVER;
+});
 const question = z.discriminatedUnion('type', [
   z.strictObject({ ...questionBase, type: z.literal('short_text'), maxLength: z.number().int().min(1).max(1000) }),
   z.strictObject({ ...questionBase, type: z.literal('text'), maxLength: z.number().int().min(1).max(10_000) }),
@@ -50,7 +57,7 @@ const formSection = z.strictObject({
   scale: z.array(text(200)).max(10).optional()
 });
 const formSchema = z.strictObject({
-  serviceId,
+  serviceId: programmeId,
   version: id,
   title: text(200).optional(),
   subtitle: text(500).optional(),
@@ -88,7 +95,7 @@ export function loadSubmissionPolicy(value?: string) {
     if (raw && typeof raw === 'object' && !Array.isArray(raw) && !('intakeForms' in raw) && parsed.intakeRetention) {
       return {
         ...parsed,
-        intakeForms: [createRuhmayaIntakeForm('clarity'), createRuhmayaIntakeForm('self-discovery')]
+        intakeForms: programmeId.options.map(programme => createRuhmayaIntakeForm(programme))
       };
     }
     return parsed;
@@ -127,7 +134,7 @@ const enquiryInput = z.strictObject({
 type Enquiry = Submission & z.infer<typeof enquiryInput>;
 type Answer = string | boolean | number | string[];
 interface Intake extends Submission {
-  serviceId: ServiceId;
+  serviceId: ProgrammeId;
   clientId: string;
   formVersion: string;
   consent: { acceptedAt: number; wording: string };
@@ -136,7 +143,7 @@ interface Intake extends Submission {
   claimableReceipt?: boolean;
 }
 const intakeInput = z.strictObject({
-  serviceId, formVersion: id, consent: z.literal(true, { error: 'Consent is required.' }),
+  serviceId: programmeId, formVersion: id, consent: z.literal(true, { error: 'Consent is required.' }),
   answers: z.record(id, z.unknown())
 });
 const dayMs = 86_400_000;
@@ -167,7 +174,7 @@ export class Submissions {
     }
   }
 
-  form(id: ServiceId) {
+  form(id: ProgrammeId) {
     const form = this.policy.intakeForms.find(form => form.serviceId === id);
     if (!form) throw unavailable('Intake is currently unavailable for this service.');
     return form;
@@ -200,6 +207,10 @@ export class Submissions {
           .int(`Select a whole number from ${question.min} to ${question.max}.`)
           .min(question.min, `Rating must be at least ${question.min}.`)
           .max(question.max, `Rating must be at most ${question.max}.`);
+      } else if (question.id === 'contact') {
+        schema = contact(Math.min(question.maxLength, 254));
+      } else if (question.id === 'additional_notes' && !question.required) {
+        schema = z.string().trim().max(question.maxLength);
       } else {
         schema = text(question.maxLength);
       }
@@ -224,23 +235,29 @@ export class Submissions {
     return { intakeId: record._id, serviceId: record.serviceId, receiptToken, status: 'accepted' as const };
   }
 
-  async resolveAccepted(input: { intakeId: string; serviceId: ServiceId; receiptToken: string; expectedClientId?: string }) {
+  async resolveAccepted(input: { intakeId: string; serviceId: ProgrammeId; receiptToken: string; expectedClientId?: string }) {
     const record = await this.intakes.get(input.intakeId);
     if (!record || record.serviceId !== input.serviceId || !matchesReceipt(record, input.receiptToken) ||
         (input.expectedClientId && record.clientId !== input.expectedClientId)) throw forbidden();
     return { intakeId: record._id, serviceId: record.serviceId, clientId: record.clientId, acceptedAt: record.createdAt };
   }
 
-  async acceptedForClient(input: { intakeId: string; serviceId: string; clientId: string }) {
+  async acceptedForClient(input: { intakeId: string; clientId: string }) {
     const record = await this.intakes.get(input.intakeId);
-    return record?.serviceId === input.serviceId && record.clientId === input.clientId && record.claimableReceipt !== true;
+    return record?.clientId === input.clientId && record.claimableReceipt !== true;
+  }
+
+  async hasAcceptedIntake(clientId: string) {
+    const records = await this.intakes.list({ clientId });
+    return records.some(record => record.claimableReceipt !== true);
   }
 
   /** Called after Booking authorises the signed-in buyer against its verified client identity. */
-  async claimAcceptedForClient(input: { intakeId: string; serviceId: string; clientId: string; receiptToken: string }) {
+  async claimAcceptedForClient(input: { intakeId: string; programme: string; clientId: string; receiptToken: string }) {
     const record = await this.intakes.get(input.intakeId);
-    if (!record || record.serviceId !== input.serviceId || !matchesReceipt(record, input.receiptToken)) return false;
+    if (!record || !matchesReceipt(record, input.receiptToken)) return false;
     if (record.claimableReceipt !== true) return record.clientId === input.clientId;
+    if (record.serviceId !== input.programme) return false;
 
     // Only newly accepted anonymous intakes carry this marker. A competing claim can win only once.
     const updated = await this.intakes.update(record._id, { clientId: input.clientId, claimableReceipt: false }, {

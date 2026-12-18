@@ -14,7 +14,9 @@ export function ReflectionRoute() {
   const current = stages[stage];
 
   useEffect(() => {
-    if (moved.current) heading.current?.focus();
+    if (!moved.current) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.closest('.st-reflection')?.scrollIntoView({ block: 'start', behavior: 'instant' });
   }, [stage]);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export function ReflectionRoute() {
         </div>
         <progress aria-label="Reflection progress" value={stage + 1} max={stages.length}/>
       </div>}
-      <section key={stage} className="st-reflection-card">
+      <section key={stage} className="st-reflection-card" data-guided={Boolean(current)}>
         <h1 ref={heading} tabIndex={-1}>{current?.title ?? (stage < 0 ? 'The Ruhmaya Reflection Room' : 'Reflection complete')}</h1>
         {stage < 0 && <>
           {introduction.map(paragraph => <p key={paragraph}>{paragraph}</p>)}

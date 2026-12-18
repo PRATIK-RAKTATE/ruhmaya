@@ -104,14 +104,14 @@ function BookingDetail({ purchaseId, integration, request }: {
     !purchase.attention.some(reason => ['multiple_payments', 'provider_mismatch'].includes(reason));
   const zone = purchase?.sessions[0]?.zone ?? 'UTC';
 
-  function act(endpoint: `/api/${string}`, message: string, body?: { starts: string[] }) {
+  function act(endpoint: `/api/${string}`, message: string, body?: { starts: string[] } | { decision: 'approve' | 'reject'; reason?: string }) {
     setActionError(undefined);
     setNotice('');
     void command.run(async signal => {
       try {
         await request<void>(endpoint, { method: 'POST', body, signal });
       } catch (error) {
-        if (body && error instanceof ApiError && ['slot_unavailable', 'schedule_changed'].includes(error.code) && purchase) {
+        if (body && 'starts' in body && error instanceof ApiError && ['slot_unavailable', 'schedule_changed'].includes(error.code) && purchase) {
           const valid = await recheckSlots(request, purchase.service.id, replacements, signal);
           if (!signal.aborted) {
             setReplacements(valid);
@@ -121,7 +121,7 @@ function BookingDetail({ purchaseId, integration, request }: {
         throw error;
       }
       if (signal.aborted) return;
-      if (body) { setResolve(false); setReplacements([]); }
+      if (body && 'starts' in body) { setResolve(false); setReplacements([]); }
       setNotice(message);
       refresh();
     }, failure => {
@@ -174,7 +174,7 @@ function BookingDetail({ purchaseId, integration, request }: {
         </section>
         <aside className="booking-panel booking-summary booking-stack">
           <h2>Payment attempts</h2>
-          <p className="booking-muted">Checkout expiry · {localTime(purchase.expiresAt, zone)} ({zone})</p>
+
           {!!purchase.attention.length && <div className="booking-attention"><h3>Staff attention</h3>
             <ul>{purchase.attention.map(reason => <li key={reason}>{stateLabel(reason)}</li>)}</ul></div>}
           {!purchase.payment.length && <p>No payment attempts yet.</p>}
@@ -187,7 +187,12 @@ function BookingDetail({ purchaseId, integration, request }: {
               <small>Updated · {localTime(payment.updatedAt, zone)} ({zone})</small>
               {payment.refundedMinor > 0 && <p>Refunded · {money(payment.refundedMinor, payment.currency)}</p>}
               {payment.verificationIssue && <p>{stateLabel(payment.verificationIssue)}</p>}
-              {owner && payment.providerAttemptId && <div><Action tone="secondary" disabled={command.busy} onClick={() => act(
+              {owner && payment.receipt && <ReceiptReview payment={payment} busy={command.busy}
+                path={`${path}/attempts/${encoded(payment.attemptId)}`}
+                review={(decision, reason) => act(`${path}/attempts/${encoded(payment.attemptId)}/review`,
+                  decision === 'approve' ? 'Payment approved. Checking appointment availability.' : 'Payment proof rejected.',
+                  { decision, reason })}/>}
+              {owner && payment.method !== 'manual_upi' && payment.providerAttemptId && <div><Action tone="secondary" disabled={command.busy} onClick={() => act(
                 `${path}/payments/${encoded(payment.attemptId)}/reconcile`, 'Payment verification requested. Review the returned payment status.',
               )}>Reconcile payment</Action></div>}
             </div>
@@ -196,6 +201,33 @@ function BookingDetail({ purchaseId, integration, request }: {
       </div>
     </>}
   </>;
+}
+
+function ReceiptReview({ payment, busy, path, review }: {
+  payment: StaffPurchase['payment'][number]; busy: boolean; path: string;
+  review: (decision: 'approve' | 'reject', reason?: string) => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [verified, setVerified] = useState(false);
+  return <div className="booking-stack">
+    {payment.reference && <strong>{payment.reference}</strong>}
+    <a className="rm-action rm-action--secondary" href={path + '/receipt'} target="_blank" rel="noreferrer">View payment proof</a>
+    {!!payment.receipt?.duplicateOf?.length && <Banner error="This screenshot was used for another booking. Check the transaction carefully."/>}
+    {payment.status === 'pending' && <>
+      <label><input type="checkbox" checked={verified} disabled={busy}
+        onChange={event => setVerified(event.target.checked)}/> I verified this payment against the account statement.</label>
+      <Action disabled={busy || !verified} onClick={() => review('approve')}>Approve payment</Action>
+      <details>
+        <summary>Reject proof</summary>
+        <div className="booking-stack">
+          <label>Reason shown to the client
+            <textarea maxLength={300} value={reason} disabled={busy} onChange={event => setReason(event.target.value)}/>
+          </label>
+          <Action tone="secondary" disabled={busy || !reason.trim()} onClick={() => review('reject', reason.trim())}>Reject proof</Action>
+        </div>
+      </details>
+    </>}
+  </div>;
 }
 
 function StaffSession({ session, number, integration, purchase, request, onChanged, onRetry, busy }: {

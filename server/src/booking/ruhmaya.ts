@@ -2,13 +2,14 @@ import type { Booking as AladinBooking } from '../aladin/contracts.js';
 import { actorOf } from '../ruhmaya/access.js';
 import type { Action as HostAction, Client, Principal } from '../ruhmaya/access.js';
 import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
-import { serviceId } from '../ruhmaya/catalogue.js';
+import { offerOf, programmeOf } from '../ruhmaya/catalogue.js';
 import type { HistorySources } from '../ruhmaya/history.js';
 import { Problem } from '../ruhmaya/http.js';
 import type { DeliveryState, SubmissionEmail } from '../ruhmaya/submissions.js';
 import { BookingError } from './contracts.js';
 import type { Access, BookingDependencies, Calendar, Draft } from './contracts.js';
 import { createBooking, createBookingRouters, createMongoBookingStore, startBookingWorkers } from './index.js';
+import { ruhmayaNotices } from './ruhmaya-notices.js';
 import type { BookingStore } from './store.js';
 
 type Caller = Principal | undefined;
@@ -19,15 +20,13 @@ export type RuhmayaBookingOptions = Omit<BookingDependencies<Caller>, 'access' |
   calendar?: Calendar;
   /** Resolve the approved, verified client email from the host identity system. */
   clientEmail?(client: Client): Promise<string | undefined>;
-  /** Resolve whether the catalogue service is offered online under the approved booking policy. */
-  online(serviceId: string): boolean;
   isInstructor?(instructorId: string): boolean;
   approvedEmail?: Access<Caller>['approvedEmail'];
   staffLinks?: Access<Caller>['staffLinks'];
   /** Render approved intake/enquiry copy. Submissions owns and verifies the recipient. */
   submissionNotice?(notice: SubmissionNotice): Pick<Draft, 'subject' | 'text'>;
   store?: BookingStore;
-  worker?: Parameters<typeof startBookingWorkers<Caller>>[1];
+  worker?: false | Parameters<typeof startBookingWorkers<Caller>>[1];
 };
 
 function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): Access<Caller> {
@@ -67,17 +66,21 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
         case 'email:read':
           if (actor.kind !== 'staff') return false;
           if (target.source?.type === 'booking') return allowed('booking:read');
+          if (target.source?.type === 'payment') return principal.kind === 'staff' && principal.role === 'owner';
           if (target.source?.type === 'follow_up') return !!target.sessionId && await allowed('followup:write');
           return host.access.can(principal, 'submission:read');
       }
     },
-    async acceptedIntake({ reference, buyer, serviceId, receiptToken }) {
+    async acceptedIntake({ reference, buyer, serviceId, programme, receiptToken }) {
       if (!buyer.clientId) return false;
-      const intake = { intakeId: reference, clientId: buyer.clientId, serviceId };
+      const intake = { intakeId: reference, clientId: buyer.clientId };
       return receiptToken
-        ? host.submissions.claimAcceptedForClient({ ...intake, receiptToken })
+        ? host.submissions.claimAcceptedForClient({
+          ...intake, programme: programme ?? programmeOf(serviceId) ?? '', receiptToken,
+        })
         : host.submissions.acceptedForClient(intake);
     },
+    hasAcceptedIntake: clientId => host.submissions.hasAcceptedIntake(clientId),
     instructor: clientId => host.access.assignedInstructor(clientId),
     isInstructor: options.isInstructor,
     approvedEmail: options.approvedEmail,
@@ -102,12 +105,12 @@ function historySources(store: BookingStore): HistorySources {
     async bookings(clientId) {
       const sessions = await store.find('sessions', { clientId });
       const purchases = await store.find('purchases', { 'buyer.clientId': clientId });
-      const services = new Map(purchases.map(purchase => [purchase._id, serviceId.safeParse(purchase.service.id)]));
+      const services = new Map(purchases.map(purchase => [purchase._id, offerOf(purchase.service.id)]));
       return sessions.flatMap(session => {
         const service = services.get(session.purchaseId);
-        if (!service?.success) return [];
+        if (!service) return [];
         return [{
-          clientId, sessionId: session._id, purchaseId: session.purchaseId, serviceId: service.data,
+          clientId, sessionId: session._id, purchaseId: session.purchaseId, serviceId: service,
           startsAt: new Date(session.start).toISOString(), timeZone: session.zone, status: session.status,
         }];
       });
@@ -149,36 +152,50 @@ function submissionEmail(email: Operations['email'], render: NonNullable<Ruhmaya
   };
 }
 
-export async function createRuhmayaBookingFeature(host: FeatureServices, options: RuhmayaBookingOptions) {
+export async function createRuhmayaBookingFeature(host: FeatureServices, options: RuhmayaBookingOptions, origin = 'https://ruhmaya.life') {
   if (!options.calendar) {
     throw new Error('Booking requires a Calendar adapter or configured Google Calendar credentials.');
   }
   const store = options.store ?? (host.db && await createMongoBookingStore(host.db));
   if (!store) throw new Error('Booking requires the shared MongoDB database');
   let nudge = () => {};
+  const paymentSettings = host.businessSettings ?? options.paymentSettings;
+  const defaults = ruhmayaNotices({
+    origin, ownerEmail: options.policy.ownerEmail ?? '',
+    address: async () => (await paymentSettings?.())?.inPersonAddress,
+  });
   const operations = createBooking<Caller>(store, {
     ...options,
+    paymentSettings,
+    staffActorId: principal => principal ? actorOf(principal).id : undefined,
+    policy: {
+      ...options.policy,
+      reminderBeforeMinutes: options.policy.reminderBeforeMinutes ?? [1440, 120],
+      notices: options.policy.notices ?? defaults.notices,
+      paymentNotice: options.policy.paymentNotice ?? defaults.paymentNotice,
+    },
     calendar: options.calendar,
     onWorkQueued: () => {
       options.onWorkQueued?.();
       nudge();
     },
     access: accessAdapter(host, options),
+    // Legacy ids (`clarity`) quote their online offer but keep the requested id, so purchases stored under them still check out.
     async catalogue(id) {
-      const parsed = serviceId.safeParse(id);
-      if (!parsed.success) return;
-      const service = await host.catalogue.get(parsed.data);
+      if (!offerOf(id)) return;
+      const service = await host.catalogue.get(id);
       if (!service.schedulingEligible || !service.durationMinutes || service.intakeRequired === null ||
         (service.sessionCount !== 1 && service.sessionCount !== 4)) return;
       return {
-        id: service.id, name: service.name, amountMinor: service.amountMinor, currency: service.currency,
+        id, name: service.name, amountMinor: service.amountMinor, currency: service.currency,
         durationMinutes: service.durationMinutes, sessionCount: service.sessionCount,
-        requiresIntake: service.intakeRequired, online: options.online(service.id),
+        requiresIntake: service.intakeRequired, online: service.format === 'online', programme: service.programme,
       };
     },
   });
   const routers = createBookingRouters(operations, host.principal);
   const publicRoutes = createBookingRouters(operations, () => undefined);
+  const worker = options.worker;
   const feature: RuhmayaFeature = {
     public: { path: '/booking', router: publicRoutes.public },
     client: { path: '/booking', router: routers.visitor },
@@ -186,11 +203,11 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
     callbacks: { path: '/booking', router: routers.callbacks },
     email: options.submissionNotice ? submissionEmail(operations.email, options.submissionNotice) : undefined,
     history: historySources(store),
-    close: startBookingWorkers(operations, {
-      ...options.worker,
+    close: worker === false ? undefined : startBookingWorkers(operations, {
+      ...worker,
       bindNudge: fn => {
         nudge = fn;
-        options.worker?.bindNudge?.(fn);
+        worker?.bindNudge?.(fn);
       },
     }),
   };

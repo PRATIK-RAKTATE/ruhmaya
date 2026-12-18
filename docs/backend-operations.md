@@ -13,7 +13,7 @@ npm start
 
 Open `http://127.0.0.1:3000/`. Readiness is at `/healthz`. The example sets `BRAINER_MODE=memory`, which uses simulated models and resets application data at restart. For frontend development, run `npm run dev` and `npm run dev:client` in separate terminals and open the URL Vite prints.
 
-To test persistence, set `BRAINER_MODE=production`, `MONGODB_URI`, and, if the database is unnamed in the URI, `MONGODB_DATABASE`. Use a disposable MongoDB replica set for local verification. Production uses HTTPS and a MongoDB replica set or sharded cluster. Set `RUHMAYA_ORIGIN` to the external origin when the application runs behind a proxy.
+To test persistence, set `BRAINER_MODE=production`, `RUHMAYA_ORIGIN`, `MONGODB_URI`, and, if the database is unnamed in the URI, `MONGODB_DATABASE`. Use a disposable MongoDB replica set for local verification. For a deployment, set `RUHMAYA_ORIGIN` to the external HTTPS origin and use a MongoDB replica set or sharded cluster.
 
 ## Staff sign-in and service settings
 
@@ -53,7 +53,7 @@ Owner views display `pending`, `accepted`, `delivered`, `failed`, or `unconfigur
 
 On an approved deployment, set `RUHMAYA_DEPLOYMENT_MODULE` to a local JavaScript module, such as `/etc/ruhmaya/deployment.mjs`. Relative paths resolve from the server's working directory. The module exports `configureRuhmaya(env)`, which can be asynchronous and returns the approved host options. Use the `booking`, `aladin`, and `clients` properties to supply adapters and policies for those features. The server fails startup if the specified module fails to load or configure.
 
-Leave the variable unset to start the foundation routes. Within a configured module, omit each feature until its policies and adapters are approved. The host uses the same MongoDB connection as Brainer and shuts down feature workers before releasing it. [Module contract](../server/src/ruhmaya/deployment.ts)
+Leave the variable unset to start the foundation routes. Within a configured module, omit each feature until its policies and adapters are approved. Production Booking requires `booking.mail`. Set `RUHMAYA_OWNER_EMAIL` to receive owner copies of booking notices. The host uses the same MongoDB connection as Brainer and shuts down feature workers before releasing it. [Module contract](../server/src/ruhmaya/deployment.ts) · [Stage 1 staging runbook](stage1_runbook.md)
 
 Booking owns session and purchase IDs, payment attempts, Calendar and Meet, and Email. It reads the catalogue from `Catalogue.quote` or `Catalogue.get`. The Booking adapter mounts availability at `/api/public/booking`, authenticated purchases at `/api/client/booking`, staff operations at `/api/owner/booking`, and verified raw callbacks at `/api/callbacks/booking`. Use the owner Booking routes to read or edit `/schedule`, read or edit `/instructors/{instructorId}/schedule`, inspect or trigger `/calendar/sync`, read `/purchases/{purchaseId}`, or send `POST /sessions/{sessionId}/reschedule` or `/cancel`. Dates sent to Booking include an offset. Review the payment and appointment states independently before resolving a paid appointment that lost its slot.
 

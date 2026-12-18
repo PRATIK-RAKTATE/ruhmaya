@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const envDir = fileURLToPath(new URL('../', import.meta.url));
-const appPage = /^\/(?:$|(?:services|enquiry|contact|intake|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
+const appPage = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir, ['BRAINER_DEV_API_PORT', 'BRAINER_PORT', 'PORT']);
@@ -19,6 +19,11 @@ export default defineConfig(({ mode }) => {
         server.middlewares.use((req, res, next) => {
           const url = req.url ?? '';
           const path = url.split('?')[0];
+          if (path === '/api/public/preview-sign-in') {
+            res.writeHead(302, { Location: '/client/sign-in' + url.slice(path.length) });
+            res.end();
+            return;
+          }
           if (req.headers.accept?.includes('text/html')) {
             if (path === '/brainer') {
               res.writeHead(308, { Location: '/brainer/' + url.slice(path.length) });
@@ -37,6 +42,6 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       ...(ruhmaya && { rolldownOptions: { input: fileURLToPath(new URL('ruhmaya.html', import.meta.url)) } })
     },
-    server: { proxy: { '/api': target, '/healthz': target, '/brainer/api': target } }
+    server: { proxy: { '/api': { target, changeOrigin: false }, '/healthz': target, '/brainer/api': target } }
   };
 });

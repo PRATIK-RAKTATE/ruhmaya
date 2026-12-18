@@ -44,7 +44,7 @@ const errors: Record<string, string> = {
   accepted_intake_required: 'An accepted intake for this service and client is required. Please complete the intake again.',
   appointment_change_not_allowed: 'The booking policy does not allow this change.',
   appointment_changed: 'This appointment changed. Review its current details before trying again.',
-  booking_identity_required: 'Sign in with a verified client account to book.',
+  booking_identity_required: 'We couldn’t load your account email. Please try again.',
   booking_key_reused: 'This booking request already has different details. Review your selection and try again.',
   booking_schedule_unconfigured: 'Working hours have not been configured.',
   calendar_availability_unavailable: 'The calendar is temporarily unavailable. Try again shortly.',

@@ -6,7 +6,7 @@ import type { ApiRequest, Amount, Appointment, BookingIntegration, NextAction, P
 import { AppointmentRecording } from './AppointmentRecording.js';
 import { SessionChange } from './SessionChange.js';
 import {
-  bookingPaths, clientApi, encoded, errorMessage, invalidateBookingReads, localTime, money, safeHttps,
+  bookingPaths, clientApi, encoded, errorMessage, invalidateBookingReads, money, safeHttps,
   sessionAnchor, useBookingRefresh, useCommand, useRead,
 } from './support.js';
 import { Banner, BookingSurface, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
@@ -17,7 +17,7 @@ const checkoutActions: Partial<Record<NextAction, string>> = {
 const pollLimit = 12;
 
 function awaitingUpdates(purchase: PurchaseResult) {
-  if (purchase.nextAction === 'wait_for_confirmation' || purchase.nextAction === 'wait_for_payment' ||
+  if (purchase.nextAction === 'awaiting_verification' || purchase.nextAction === 'wait_for_confirmation' || purchase.nextAction === 'wait_for_payment' ||
     (purchase.nextAction === 'resume_checkout' && purchase.payment.status === 'pending')) return true;
   return purchase.sessions.some(session => session.eventStatus === 'pending' || session.meetStatus === 'pending' ||
     [session.email?.appointmentNotice, session.email?.joiningInstructions].some(status => status === 'queued' || status === 'sending'));
@@ -67,14 +67,15 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
 
   const [actionNotice, setActionNotice] = useState('');
   const expired = result?.sessions.some(session => session.status === 'expired');
+  const Intake = integration.Intake;
+  const [submitted, setSubmitted] = useState(false);
   const paid = result?.payment.status === 'successful';
   const needsResolution = paid && (expired || result.sessions.some(session => session.status === 'unavailable'));
-  const zone = result?.sessions[0]?.zone ?? 'UTC';
   const changed = () => {
     setActionNotice('Appointment updated. The latest statuses are shown here.');
     invalidateBookingReads(purchaseId);
   };
-  return <BookingSurface>
+  return <BookingSurface className="booking-appointment">
     <PageHeading title="Booking result" action={<Action tone="secondary" onClick={refresh} disabled={read.loading}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh status
     </Action>}>{result?.service.name}</PageHeading>
@@ -84,6 +85,15 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
       <section className="booking-stack">
         {actionNotice && <Banner notice={actionNotice}/>}
         {needsResolution && <Banner error="Payment was verified, but an appointment could not be confirmed. Contact staff to resolve your booking."/>}
+        {paid && submitted && <Banner notice="Intake received."/>}
+        {paid && !submitted && result.nextAction === 'fill_onboarding_form' && Intake &&
+          <section className="booking-panel booking-stack">
+            <h2>Intake</h2>
+            <Intake serviceId={result.service.id} onAccepted={() => {
+              setSubmitted(true);
+              refresh();
+            }}/>
+          </section>}
         <h2>Appointments</h2>
         {result.sessions.map((session, index) =>
           <ResultSession key={session.sessionId + ':' + session.start + ':' + session.status} session={session}
@@ -94,9 +104,10 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
         <div><Status value={result.payment.status}/></div>
         <div className="booking-total"><span>Total</span><strong>{money(result.payment.amountMinor, result.payment.currency)}</strong></div>
         {result.payment.refundedMinor > 0 && <p>Refunded · <strong>{money(result.payment.refundedMinor, result.payment.currency)}</strong></p>}
-        {!paid && <p className="booking-muted">
-          {expired ? 'Checkout expired' : 'Checkout expires'} · {localTime(result.expiresAt, zone)} ({zone})
-        </p>}
+        {result.nextAction === 'awaiting_verification' && <div role="status" className="booking-proof-notice">
+          <strong>Payment proof received</strong>
+          <p>We’ll check your payment and appointment availability before confirming. Please don’t pay again.</p>
+        </div>}
         {result.nextAction === 'wait_for_payment' && <p>Waiting for the payment provider to verify the payment.</p>}
         {result.nextAction === 'wait_for_confirmation' && <p>Payment verified. Appointment confirmation is pending.</p>}
         {(needsResolution || result.nextAction === 'contact_staff') && <>
@@ -105,12 +116,87 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
             href={integration.enquiryPath}>Contact RUHMAYA</a>}
           {expired && !paid && <a className="rm-action rm-action--secondary" href={bookingPaths.service(result.service.id)}>Choose another time</a>}
         </>}
-        {!paid && checkoutActions[result.nextAction] && <Checkout purchase={result} request={request} refresh={refresh}/>}
+        {!paid && (checkoutActions[result.nextAction] || result.nextAction === 'upload_receipt') && <PaymentOptions purchase={result} request={request} refresh={refresh}/>}
         {pending && polls.current >= pollLimit && <p className="booking-muted">Use Refresh status to check for further updates.</p>}
         <small>Booking reference<br/><span className="break">{result.purchaseId}</span></small>
       </aside>
     </div>}
   </BookingSurface>;
+}
+
+function PaymentOptions(props: Parameters<typeof Checkout>[0]) {
+  const { request, purchase, refresh } = props;
+  const settings = useRead(useCallback((signal: AbortSignal) =>
+    request<{ available: boolean; payeeName?: string; upiId?: string; qrUrl?: string }>('/api/ruhmaya/payment-settings', { signal }), [request]));
+  const [upload, setUpload] = useState(purchase.nextAction === 'upload_receipt');
+  const [file, setFile] = useState<File>();
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const command = useCommand();
+  const demo = import.meta.env?.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+    && settings.data?.available === false;
+  if (settings.loading) return <p role="status">Loading payment options…</p>;
+  if (settings.error) return <ReadFeedback loading={false} error="Could not load payment options." retry={settings.refresh} label="payment options"/>;
+  if (purchase.nextAction === 'resume_checkout' || (!demo && !settings.data?.available)) {
+    return purchase.nextAction === 'upload_receipt' ? <p>Contact RUHMAYA for help with your payment.</p> : <Checkout {...props}/>;
+  }
+  if (sent) return <p role="status">Screenshot received. Awaiting payment review.</p>;
+  const path = `${clientApi}/purchases/${encoded(purchase.purchaseId)}` as const;
+  function submitProof(proof: File) {
+    setError('');
+    void command.run(async signal => {
+      const attempt = await request<Amount & { attemptId: string; demo?: boolean; upiId?: string }>(
+        `${path}/manual-payment`, { method: 'POST', body: {}, signal });
+      if (!!attempt.demo !== !!demo || attempt.upiId !== settings.data?.upiId ||
+        attempt.amountMinor !== purchase.payment.amountMinor || attempt.currency !== purchase.payment.currency) {
+        setError('Payment details changed. Contact RUHMAYA before continuing.');
+        return;
+      }
+      await request(`${path}/attempts/${encoded(attempt.attemptId)}/receipt`, { method: 'POST', body: proof, signal });
+      if (!signal.aborted) {
+        setSent(true);
+        refresh();
+      }
+    }, failure => {
+      setError(failure instanceof ApiError && [413, 415, 422].includes(failure.status)
+        ? 'Select a valid PNG, JPG or WebP screenshot up to 5 MB.' : errorMessage(failure));
+      if (failure instanceof ApiError && failure.status === 409) refresh();
+    });
+  }
+  return <>
+    {purchase.payment.rejectionReason && <Banner error={purchase.payment.rejectionReason}/>}
+    {!upload ? <>
+      <figure className="booking-demo-qr">
+        <strong>{demo ? 'Demo QR' : 'Scan to pay'} · {money(purchase.payment.amountMinor, purchase.payment.currency)}</strong>
+        <img src={demo ? new URL('./demo-qr.svg', import.meta.url).href : settings.data?.qrUrl}
+          width="196" height="196" alt={demo ? 'Demo QR code' : 'UPI payment QR code'}/>
+        <figcaption>{demo ? 'Preview only. This QR cannot accept payments.' :
+          <>{settings.data?.payeeName}<br/>{settings.data?.upiId}</>}</figcaption>
+      </figure>
+      <Action onClick={() => setUpload(true)}>Done <ArrowRight size={17} aria-hidden="true"/></Action>
+      <small>Next, upload your payment screenshot for review.</small>
+    </> : <form className="booking-stack booking-proof" onSubmit={event => {
+      event.preventDefault();
+      if (file) submitProof(file);
+    }}>
+      <label>Upload payment screenshot
+        <input autoFocus required type="file" accept="image/png,image/jpeg,image/webp" disabled={command.busy}
+          onChange={event => {
+            const selected = event.target.files?.[0];
+            const invalid = selected && (!['image/png', 'image/jpeg', 'image/webp'].includes(selected.type) || selected.size > 5242880 || !selected.size);
+            setError(invalid ? 'Choose a PNG, JPG or WebP image up to 5 MB.' : '');
+            setFile(invalid ? undefined : selected);
+          }}/>
+      </label>
+      <small>PNG, JPG or WebP · Up to 5 MB</small>
+      <p>{demo ? 'Use a test screenshot only. ' : ''}Your appointment will be confirmed after payment review and an availability check.</p>
+      <Banner error={error}/>
+      <Action type="submit" disabled={!file || command.busy}>{command.busy ? 'Uploading…' : 'Submit for review'}</Action>
+      <Action type="button" tone="secondary" disabled={command.busy} onClick={() => {
+        setUpload(false); setFile(undefined); setError('');
+      }}>Back to QR</Action>
+    </form>}
+  </>;
 }
 
 function Checkout({ purchase, request, refresh }: { purchase: PurchaseResult; request: ApiRequest; refresh: () => void }) {

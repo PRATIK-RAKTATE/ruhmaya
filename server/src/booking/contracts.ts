@@ -19,6 +19,7 @@ export type Schedule = {
 
 export type Service = {
   id: string;
+  programme?: string;
   name: string;
   amountMinor: number;
   currency: string;
@@ -47,7 +48,8 @@ export type Action =
 export type Access<P> = {
   buyer(principal: P): Promise<Buyer | undefined>;
   allows(principal: P, action: Action, target: Target): Promise<boolean>;
-  acceptedIntake(input: { reference: string; buyer: Buyer; serviceId: string; receiptToken?: string }): Promise<boolean>;
+  acceptedIntake(input: { reference: string; buyer: Buyer; serviceId: string; programme?: string; receiptToken?: string }): Promise<boolean>;
+  hasAcceptedIntake?(clientId: string): Promise<boolean>;
   instructor?(clientId: string): Promise<string | undefined>;
   isInstructor?(instructorId: string): boolean;
   approvedEmail?(principal: P, source: MailSource, draft: Draft, target: Target): Promise<boolean>;
@@ -66,11 +68,13 @@ export type Purchase = {
   sessionIds: string[];
   createdAt: number;
   expiresAt: number;
+  holdsSlot?: true;
+  holdUntil?: number;
   unpaidClosedAt?: number;
   attemptIds: string[];
   paidAttemptId?: string;
   confirmAt?: number;
-  attention: ('slot_unavailable' | 'paid_after_expiry_or_cancellation' | 'multiple_payments' | 'provider_mismatch' | 'refund' | 'calendar_unavailable')[];
+  attention: ('slot_unavailable' | 'paid_after_expiry_or_cancellation' | 'multiple_payments' | 'provider_mismatch' | 'refund' | 'calendar_unavailable' | 'receipt_to_verify')[];
 };
 
 export type CalendarState = {
@@ -114,6 +118,7 @@ export type Checkout = Amount & {
   serviceId: string;
 };
 export type PaymentStatus = 'pending' | 'successful' | 'failed' | 'cancelled';
+export type ReceiptContentType = 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
 export type PaymentObservation = Checkout & {
   eventId: string;
   providerAttemptId: string;
@@ -129,7 +134,24 @@ export type PaymentAttempt = Checkout & {
   providerAttemptId?: string;
   checkoutUrl?: string;
   verificationIssue?: 'provider_mismatch';
+  method?: 'gateway' | 'manual_upi';
+  reference?: string;
+  receipt?: {
+    fileId: string;
+    uploadedAt: number;
+    contentType: ReceiptContentType;
+    size: number;
+    sha256: string;
+    utr?: string;
+  };
+  review?: { decision: 'approve' | 'reject'; by: string; at: number; reason?: string };
 };
+
+export function clientRejectionReason(attempt?: PaymentAttempt) {
+  const review = attempt?.review;
+  if (review?.decision !== 'reject' || !review.reason) return;
+  return review.reason.replace(/(?<!\d)\d{12}(?!\d)/g, '[removed]');
+}
 
 export type Webhook = { headers: IncomingHttpHeaders; body: Buffer };
 export interface Gateway {
@@ -235,13 +257,17 @@ export interface Calendar {
   listEvents?(options: CalendarListOptions): Promise<CalendarSyncPage>;
 }
 
-export type MailSource = { type: 'intake' | 'enquiry' | 'follow_up' | 'booking'; id: string };
+export type MailSource = { type: 'intake' | 'enquiry' | 'follow_up' | 'booking' | 'payment'; id: string };
 export type FollowUpGuard = { sessionId: string; revision: number };
-export type Draft = { to: string; subject: string; text: string };
-export type NoticeKind = 'confirmation' | 'rescheduled' | 'cancelled' | 'reminder' | 'meet_ready';
+export type Draft = { to: string; subject: string; text: string; html?: string };
+export type BookingNoticeKind = 'confirmation' | 'rescheduled' | 'cancelled' | 'reminder' | 'meet_ready';
+export type PaymentNoticeKind = 'receipt_received' | 'receipt_to_verify' | 'payment_rejected';
+export type NoticeKind = BookingNoticeKind | PaymentNoticeKind;
 export type Notice = {
-  kind: NoticeKind;
+  kind: BookingNoticeKind;
   serviceName: string;
+  programme: string;
+  online: boolean;
   start: string;
   end: string;
   zone: string;
@@ -254,7 +280,14 @@ export type Notice = {
   localStart: string;
   localEnd: string;
   joinUrl?: string;
+  reminderBeforeMinutes?: number;
+  onboardingFormPending?: boolean;
 };
+export type PaymentNotice = { purchaseId: string; serviceName: string; online: boolean; visitorEmail: string } & Amount & (
+  | { kind: 'receipt_received'; reference: string; firstSessionStart: number; uploadedAt: number }
+  | { kind: 'receipt_to_verify'; reference: string }
+  | { kind: 'payment_rejected'; reason: string; heldUntil: number }
+);
 export type MailDelivery = 'queued' | 'sending' | 'accepted' | 'delivered' | 'failed' | 'cancelled';
 export type MailReceipt = { eventId: string; mailId: string; providerMessageId: string; status: 'delivered' | 'failed' };
 export interface MailProvider {
@@ -269,7 +302,10 @@ export type MailRecord = Draft & {
   dueAt: number;
   createdAt: number;
   providerMessageId?: string;
-  booking?: { purchaseId: string; sessionId: string; revision: number; kind: NoticeKind | 'follow_up'; includesJoiningDetails?: boolean };
+  booking?: {
+    purchaseId: string; sessionId: string; revision: number; kind: BookingNoticeKind | 'follow_up';
+    includesJoiningDetails?: boolean; reminderBeforeMinutes?: number;
+  };
   attempts: { startedAt: number; endedAt?: number; status: 'sending' | 'accepted' | 'failed'; failure?: string }[];
   lease?: { id: string; expiresAt: number };
   failure?: string;
@@ -279,8 +315,9 @@ export type BookingPolicy = {
   flow: 'pay_before_confirmation_without_hold';
   unpaidMinutes: number;
   maxPaymentAttempts: number;
-  /** Omit reminders until their timing has been approved. */
-  reminderBeforeMinutes?: number;
+  reviewWindowMinutes?: number;
+  reminderBeforeMinutes?: number[];
+  ownerEmail?: string;
   eligible?(buyer: Buyer, service: Service): Promise<boolean>;
   /** Required for programmes. Use the business zone and the full proposed schedule. */
   programme?(input: {
@@ -297,7 +334,8 @@ export type BookingPolicy = {
     now: number;
   }): boolean;
   /** The configured sender is owned by MailProvider. Return approved recipients and copy. */
-  notices?(notice: Notice): readonly { recipientKey: string; draft: Draft }[];
+  notices?(notice: Notice): readonly { recipientKey: string; draft: Draft }[] | Promise<readonly { recipientKey: string; draft: Draft }[]>;
+  paymentNotice?(notice: PaymentNotice): Pick<Draft, 'subject' | 'text' | 'html'>;
 };
 
 export type BookingDependencies<P> = {
@@ -307,6 +345,9 @@ export type BookingDependencies<P> = {
   calendar: Calendar;
   calendarSyncIntervalMs?: number;
   gateway?: Gateway;
+  demoManualPayment?: boolean;
+  paymentSettings?: () => Promise<{ upiId?: string; payeeName?: string; qrFileId?: string; inPersonAddress?: string }>;
+  staffActorId?(principal: P): string | undefined;
   mail?: MailProvider;
   publishConfirmations?: boolean;
   now?: () => number;
@@ -329,6 +370,12 @@ export const purchaseTarget = (purchase: Purchase, sessionId?: string): Target =
   clientId: purchase.buyer.clientId,
   serviceId: purchase.service.id,
 });
+
+export async function isOnboardingFormPending<P>(purchase: Purchase, access: Access<P>) {
+  if (!purchase.service.requiresIntake || purchase.intakeId) return false;
+  const clientId = purchase.buyer.clientId;
+  return !clientId || !await access.hasAcceptedIntake?.(clientId);
+}
 
 export async function requireAccess<P>(access: Access<P>, principal: P, action: Action, target: Target = {}) {
   if (!await access.allows(principal, action, target)) throw new BookingError(403, 'forbidden');

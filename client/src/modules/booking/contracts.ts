@@ -5,6 +5,8 @@ export type ApiRequest = typeof api;
 
 export interface Amount { amountMinor: number; currency: string }
 export interface Service extends Amount {
+  programme?: string;
+  format?: 'online' | 'in_person';
   id: string;
   name: string;
   description: string | null;
@@ -35,13 +37,13 @@ export interface Appointment extends Slot {
   email?: { appointmentNotice: DeliveryStatus; joiningInstructions: DeliveryStatus };
 }
 
-export type NextAction = 'checkout' | 'resume_checkout' | 'retry_payment' | 'wait_for_payment' |
-  'wait_for_confirmation' | 'view_appointment' | 'contact_staff';
+export type NextAction = 'upload_receipt' | 'awaiting_verification' | 'checkout' | 'resume_checkout' | 'retry_payment' | 'wait_for_payment' |
+  'fill_onboarding_form' | 'wait_for_confirmation' | 'view_appointment' | 'contact_staff';
 
 export interface PurchaseResult {
   purchaseId: string;
   service: { id: string; name: string; sessionCount: number };
-  payment: Amount & { status: PaymentStatus; refundedMinor: number };
+  payment: Amount & { status: PaymentStatus; refundedMinor: number; rejectionReason?: string };
   sessions: Appointment[];
   expiresAt: string;
   nextAction: NextAction;
@@ -78,6 +80,9 @@ export interface StaffPurchase {
     refundedMinor: number;
     createdAt: number;
     updatedAt: number;
+    method?: 'manual_upi' | 'gateway';
+    receipt?: { duplicateOf?: string[] };
+    reference?: string;
     providerAttemptId?: string;
     verificationIssue?: string;
   })[];

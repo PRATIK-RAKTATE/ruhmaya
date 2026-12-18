@@ -15,15 +15,19 @@ export type { CalendarConfig, CalendarCredentials } from './calendar-config.js';
 
 export function createBooking<P>(store: BookingStore, deps: BookingDependencies<P>) {
   const { policy } = deps;
+  const { reminderBeforeMinutes: offsets } = policy;
   if (policy.flow !== 'pay_before_confirmation_without_hold' ||
     !Number.isSafeInteger(policy.unpaidMinutes) || policy.unpaidMinutes <= 0 || policy.unpaidMinutes > 30 * 1440 ||
     !Number.isSafeInteger(policy.maxPaymentAttempts) || policy.maxPaymentAttempts <= 0 || policy.maxPaymentAttempts > 20 ||
-    (policy.reminderBeforeMinutes !== undefined &&
-      (!Number.isSafeInteger(policy.reminderBeforeMinutes) || policy.reminderBeforeMinutes < 0 || policy.reminderBeforeMinutes > 180 * 1440))) {
+    (policy.reviewWindowMinutes !== undefined &&
+      (!Number.isSafeInteger(policy.reviewWindowMinutes) || policy.reviewWindowMinutes < 60 || policy.reviewWindowMinutes > 10080)) ||
+    (offsets !== undefined && (!Array.isArray(offsets) || offsets.length < 1 || offsets.length > 3 ||
+      new Set(offsets).size !== offsets.length ||
+      [...offsets].some(offset => !Number.isSafeInteger(offset) || offset < 1 || offset > 180 * 1440)))) {
     throw new Error('Invalid booking policy');
   }
   const email = new Email(store, deps);
-  const payments = new Payments(store, deps);
+  const payments = new Payments(store, deps, email);
   const calendar = new CalendarSync(store, deps, email);
   const booking = new Booking(store, deps, email, async () => {
     const state = await calendar.pullEvents(true);
