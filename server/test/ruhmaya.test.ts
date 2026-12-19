@@ -137,6 +137,75 @@ test('RUHMAYA shell deep links use separate assets and client identity requires 
   assert.deepEqual(await client.json(), { kind: 'client', id: clientId });
 });
 
+test('state-changing RUHMAYA routes reject other sites and never grant CORS', async t => {
+  const { call, signIn, origin } = await fixture(t, { env: { RUHMAYA_SUBMISSION_POLICY: submissionPolicy } });
+  const owner = await signIn('owner');
+  const foreign = [
+    { 'Sec-Fetch-Site': 'cross-site' },
+    { 'Sec-Fetch-Site': 'same-site' },
+    { Origin: 'https://attacker.example' },
+    { Origin: origin.replace('127.0.0.1', 'localhost') },
+  ];
+  const changes: [string, string, unknown, string?][] = [
+    ['/api/staff/session', 'POST', { username: 'owner', password }],
+    ['/api/staff/session', 'DELETE', undefined, owner],
+    ['/api/public/enquiries', 'POST', validEnquiry],
+    ['/api/public/intake', 'POST', validIntake],
+    ['/api/ruhmaya/staff/payment-settings', 'PUT', { revision: 0, upiId: 'attacker@upi' }, owner],
+    ['/api/owner/services/clarity', 'PUT', { revision: 0, amountMinor: 100 }, owner],
+  ];
+  for (const [path, method, body, cookie] of changes) {
+    for (const headers of foreign) {
+      const response = await call(path, method, body, cookie, headers);
+      assert.equal(response.status, 403, `${method} ${path} with ${JSON.stringify(headers)}`);
+      assert.equal((await response.json()).error.code, 'FORBIDDEN');
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+    }
+  }
+
+  // The owner session survived every forged sign-out, and nothing forged changed the payment settings.
+  const settings = await call('/api/ruhmaya/staff/payment-settings', 'GET', undefined, owner);
+  assert.equal(settings.status, 200);
+  assert.equal((await settings.json()).upiId, undefined);
+
+  // The site's own pages still work: matching Origin, same-origin fetch metadata, or no metadata at all.
+  for (const headers of [{ Origin: origin, 'Sec-Fetch-Site': 'same-origin' }, {}]) {
+    assert.equal((await call('/api/public/enquiries', 'POST', validEnquiry, undefined, headers)).status, 201);
+  }
+  const saved = await call('/api/ruhmaya/staff/payment-settings', 'PUT', { revision: 0, upiId: 'ruhmaya@okaxis' }, owner, { Origin: origin });
+  assert.equal(saved.status, 200);
+
+  // Reads stay readable only by our own pages: no CORS grant and no preflight approval for other sites.
+  const read = await call('/api/public/services', 'GET', undefined, undefined, { Origin: 'https://attacker.example' });
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get('access-control-allow-origin'), null);
+  const preflight = await call('/api/ruhmaya/staff/payment-settings', 'OPTIONS', undefined, undefined, {
+    Origin: 'https://attacker.example', 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type'
+  });
+  assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+  assert.equal(preflight.headers.get('access-control-allow-methods'), null);
+});
+
+test('staff sign-in limits count each visitor behind RUHMAYA_TRUST_PROXY, not the proxy', async t => {
+  const wrong = { username: 'owner', password: 'not the password' };
+  const direct = await fixture(t);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.equal((await direct.call('/api/staff/session', 'POST', wrong, undefined, { 'X-Forwarded-For': '203.0.113.' + attempt })).status, 401);
+  }
+  // Without the setting, forwarded addresses are ignored and every attempt shares the socket address.
+  assert.equal((await direct.call('/api/staff/session', 'POST', { username: 'owner', password }, undefined, { 'X-Forwarded-For': '198.51.100.1' })).status, 429);
+
+  const proxied = await fixture(t, { env: { RUHMAYA_TRUST_PROXY: '1' } });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.equal((await proxied.call('/api/staff/session', 'POST', wrong, undefined, { 'X-Forwarded-For': '203.0.113.7' })).status, 401);
+  }
+  assert.equal((await proxied.call('/api/staff/session', 'POST', wrong, undefined, { 'X-Forwarded-For': '203.0.113.7' })).status, 429);
+  // A different visitor behind the same proxy can still sign in.
+  assert.equal((await proxied.call('/api/staff/session', 'POST', { username: 'owner', password }, undefined, { 'X-Forwarded-For': '198.51.100.1' })).status, 200);
+
+  await assert.rejects(fixture(t, { env: { RUHMAYA_TRUST_PROXY: 'true' } }), /RUHMAYA_TRUST_PROXY/);
+});
+
 test('authorised catalogue edit changes the next public read and quote', async t => {
   const { call, signIn, services } = await fixture(t);
   const initial = await (await call('/api/public/services')).json();

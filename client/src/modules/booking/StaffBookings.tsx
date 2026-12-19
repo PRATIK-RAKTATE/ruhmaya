@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Action } from '../ruhmaya/ui.js';
-import type { ApiRequest, BookingIntegration, BookingPage, StaffPurchase } from './contracts.js';
+import { staffListStatuses } from './contracts.js';
+import type { ApiRequest, BookingIntegration, BookingPage, StaffListStatus, StaffPurchase } from './contracts.js';
 import { AppointmentRecording } from './AppointmentRecording.js';
 import { SessionChange } from './SessionChange.js';
 import { recheckSlots, serviceAvailabilityPath, SlotPicker } from './SlotPicker.js';
@@ -13,16 +14,35 @@ import {
 } from './support.js';
 import { Banner, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
 
-async function visiblePage(request: ApiRequest, signal: AbortSignal, cursor?: string): Promise<BookingPage> {
+async function visiblePage(request: ApiRequest, signal: AbortSignal, status: StaffListStatus, cursor?: string): Promise<BookingPage> {
   const traversed = new Set<string>();
   for (;;) {
-    const query = cursor ? '?' + new URLSearchParams({ after: cursor }) : '';
+    const query = '?' + new URLSearchParams({ status, ...(cursor && { after: cursor }) });
     const page = await request<BookingPage>(`${staffApi}/purchases${query}`, { signal });
     if (!page.next || page.items.length) return page;
     if (traversed.has(page.next)) throw new ApiError(502, 'INVALID_RESPONSE', 'The server returned an invalid booking cursor.');
     traversed.add(page.next);
     cursor = page.next;
   }
+}
+
+const filterLabels: Record<StaffListStatus, string> = {
+  to_verify: 'To verify', awaiting_payment: 'Awaiting payment', confirmed: 'Confirmed',
+  needs_resolution: 'Needs resolution', closed: 'Expired / cancelled', all: 'All',
+};
+
+function requestedFilter(): StaffListStatus | undefined {
+  const value = new URLSearchParams(window.location.search).get('status');
+  return staffListStatuses.find(status => status === value);
+}
+
+/** Receipt age, so the owner can keep the 1–2 hour verification promise in view. */
+function ReceiptAge({ uploadedAt, now }: { uploadedAt: string; now: number }) {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(uploadedAt)) / 60_000));
+  const label = minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
+  return <small className="booking-receipt-age" data-age={minutes >= 120 ? 'late' : minutes >= 60 ? 'due' : 'fresh'}>
+    Receipt uploaded <time dateTime={uploadedAt}>{label}</time>
+  </small>;
 }
 
 export function StaffBookings({ purchaseId, integration = {} }: { purchaseId?: string; integration?: BookingIntegration }) {
@@ -32,12 +52,19 @@ export function StaffBookings({ purchaseId, integration = {} }: { purchaseId?: s
 }
 
 function BookingList({ request }: { request: ApiRequest }) {
-  const load = useCallback((signal: AbortSignal) => visiblePage(request, signal), [request]);
+  const [chosen, choose] = useState(requestedFilter);
+  const load = useCallback(async (signal: AbortSignal) => {
+    if (chosen) return { status: chosen, page: await visiblePage(request, signal, chosen) };
+    // With no filter chosen, open on receipts waiting for review, or show everything when there are none.
+    const toVerify = await visiblePage(request, signal, 'to_verify');
+    return toVerify.items.length ? { status: 'to_verify' as const, page: toVerify } : { status: 'all' as const, page: await visiblePage(request, signal, 'all') };
+  }, [request, chosen]);
   const read = useRead(load);
   const [pages, setPages] = useState<BookingPage[]>([]);
   const [error, setError] = useState<unknown>();
   const command = useCommand();
   const version = useRef(0);
+  const now = Date.now();
   const refresh = useCallback(() => {
     version.current++;
     setPages([]);
@@ -45,32 +72,51 @@ function BookingList({ request }: { request: ApiRequest }) {
     read.refresh();
   }, [read.refresh]);
   useBookingRefresh(refresh);
-  const page = pages.at(-1) ?? read.data;
-  const items = [...new Map([...(read.data?.items ?? []), ...pages.flatMap(item => item.items)].map(item => [item.purchaseId, item])).values()];
+  const status = chosen ?? read.data?.status;
+  const page = pages.at(-1) ?? read.data?.page;
+  const items = [...new Map([...(read.data?.page.items ?? []), ...pages.flatMap(item => item.items)].map(item => [item.purchaseId, item])).values()];
+  const select = (next: StaffListStatus) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('status', next);
+    window.history.replaceState(window.history.state, '', url);
+    version.current++;
+    setPages([]);
+    setError(undefined);
+    choose(next);
+  };
   return <>
     <PageHeading title="Bookings" action={<Action tone="secondary" disabled={read.loading || command.busy} onClick={refresh}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh bookings
     </Action>}>Review appointments and payment status.</PageHeading>
+    <nav className="booking-filters" aria-label="Booking filters">
+      {staffListStatuses.map(value => <button type="button" key={value} className="booking-filter" aria-pressed={status === value}
+        disabled={command.busy} onClick={() => select(value)}>{filterLabels[value]}</button>)}
+    </nav>
     <ReadFeedback loading={read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={refresh} label="bookings"/>
     {!read.error && !read.loading && <section className="booking-panel booking-stack" aria-label="Booking list">
-      {!items.length && <p>No bookings are available to this account.</p>}
+      {!items.length && <p>{status === 'to_verify' ? 'No receipts are waiting for review.' : 'No bookings match this filter.'}</p>}
       {items.map(item => <article className="booking-list-row" key={item.purchaseId}>
-        <div><h2>{item.service.name}</h2><small>{item.sessions.length} {item.sessions.length === 1 ? 'session' : 'sessions'}{item.sessions[0]?.instructorId ? ` · ${item.sessions[0].instructorId}` : ''}</small></div>
+        <div>
+          <h2>{item.service.name}</h2>
+          <small>{[item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'), money(item.payment.amountMinor, item.payment.currency),
+            `${item.sessions.length} ${item.sessions.length === 1 ? 'session' : 'sessions'}`, item.sessions[0]?.instructorId].filter(Boolean).join(' · ')}</small>
+          {item.status === 'to_verify' && item.receiptUploadedAt && <ReceiptAge uploadedAt={item.receiptUploadedAt} now={now}/>}
+        </div>
         <div>{item.sessions[0] && <TimeRange {...item.sessions[0]}/>}</div>
         <div className="booking-actions">
-          <Status value={item.payment.status}/>
-          {!!item.attention.length && <Status value="staff_attention"/>}
+          <Status value={item.status === 'to_verify' ? 'to_verify' : item.payment.status}/>
+          {!!item.attention.length && item.status !== 'to_verify' && <Status value="staff_attention"/>}
           {item.sessions[0] && <Status value={item.sessions[0].status}/>}
           {item.sessions[0]?.status === 'confirmed' && item.sessions[0].meetStatus !== 'not_requested' && <Status value={item.sessions[0].meetStatus}/>}
         </div>
-        <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.purchaseId)} aria-label={'Open booking ' + item.purchaseId}>View <ArrowRight size={16}/></a>
+        <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.purchaseId)} aria-label={'Open booking ' + (item.reference ?? item.purchaseId)}>View <ArrowRight size={16}/></a>
       </article>)}
       <Banner error={error ? errorMessage(error) : undefined}/>
-      {page?.next && <div><Action tone="secondary" disabled={command.busy} onClick={() => {
+      {page?.next && status && <div><Action tone="secondary" disabled={command.busy} onClick={() => {
         setError(undefined);
         const started = version.current;
         void command.run(async signal => {
-          const next = await visiblePage(request, signal, page.next);
+          const next = await visiblePage(request, signal, status, page.next);
           if (!signal.aborted && version.current === started) setPages(previous => [...previous, next]);
         }, failure => {
           if (failure instanceof ApiError && [401, 403].includes(failure.status)) refresh();
@@ -203,6 +249,8 @@ function BookingDetail({ purchaseId, integration, request }: {
   </>;
 }
 
+const rejectReasons = ['Amount does not match', 'Receipt unclear', 'Payment not received'];
+
 function ReceiptReview({ payment, busy, path, review }: {
   payment: StaffPurchase['payment'][number]; busy: boolean; path: string;
   review: (decision: 'approve' | 'reject', reason?: string) => void;
@@ -220,6 +268,10 @@ function ReceiptReview({ payment, busy, path, review }: {
       <details>
         <summary>Reject proof</summary>
         <div className="booking-stack">
+          <div className="booking-actions" role="group" aria-label="Common reasons">
+            {rejectReasons.map(preset => <button type="button" key={preset} className="booking-filter" aria-pressed={reason === preset}
+              disabled={busy} onClick={() => setReason(preset)}>{preset}</button>)}
+          </div>
           <label>Reason shown to the client
             <textarea maxLength={300} value={reason} disabled={busy} onChange={event => setReason(event.target.value)}/>
           </label>

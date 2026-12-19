@@ -48,8 +48,12 @@ export interface PurchaseResult {
   expiresAt: string;
   nextAction: NextAction;
 }
+export const staffListStatuses = ['to_verify', 'awaiting_payment', 'confirmed', 'needs_resolution', 'closed', 'all'] as const;
+export type StaffListStatus = typeof staffListStatuses[number];
 export interface BookingPage {
-  items: (PurchaseResult & { attention: string[] })[];
+  items: (PurchaseResult & {
+    attention: string[]; status?: StaffListStatus; reference?: string; format?: 'online' | 'in_person'; receiptUploadedAt?: string;
+  })[];
   next?: string;
 }
 interface EmailDelivery {

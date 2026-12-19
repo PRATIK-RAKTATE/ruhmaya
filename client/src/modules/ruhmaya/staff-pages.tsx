@@ -64,6 +64,7 @@ export function StaffPage() {
         <ActionLink href={paths.ownerEnquiries} tone="secondary">Enquiries</ActionLink>
         {navigation.available(paths.ownerBookings) && <ActionLink href={paths.ownerBookings} tone="secondary">Bookings</ActionLink>}
         {navigation.available(paths.ownerSchedule) && <ActionLink href={paths.ownerSchedule} tone="secondary">Schedule</ActionLink>}
+        <ActionLink href={paths.ownerPaymentSettings} tone="secondary">Payment settings</ActionLink>
         <ActionLink href={paths.brainer} tone="secondary">Brainer console</ActionLink>
       </div></Panel>}
       {staff.account.role === 'instructor' && navigation.available(paths.ownerBookings) && <Panel title="Appointments">
@@ -152,5 +153,93 @@ export function OwnerServicesPage() {
           : result.data?.length ? result.data.map(service => <ServiceEditor key={service.id} initial={service}/>)
             : <Notice>There are no services to edit.</Notice>}
     </div>
+  </Page>;
+}
+
+type PaymentSettings = { revision: number; upiId?: string; payeeName?: string; inPersonAddress?: string; qrUrl?: string; qrFileId?: string };
+const paymentSettingsApi = '/api/ruhmaya/staff/payment-settings';
+
+function PaymentSettingsEditor({ initial }: { initial: PaymentSettings }) {
+  const [settings, setSettings] = useState(initial);
+  const [upiId, setUpiId] = useState(initial.upiId ?? '');
+  const [payeeName, setPayeeName] = useState(initial.payeeName ?? '');
+  const [address, setAddress] = useState(initial.inPersonAddress ?? '');
+  const [saved, setSaved] = useState<string>();
+  const details = useFormAction();
+  const qr = useFormAction();
+  const changes = {
+    ...(upiId.trim() && upiId.trim() !== settings.upiId && { upiId: upiId.trim() }),
+    ...(payeeName.trim() && payeeName.trim() !== settings.payeeName && { payeeName: payeeName.trim() }),
+    ...(address.trim() && address.trim() !== settings.inPersonAddress && { inPersonAddress: address.trim() }),
+  };
+  const changed = Object.keys(changes).length > 0;
+  const accept = (next: PaymentSettings, notice: string) => {
+    setSettings(next);
+    setUpiId(next.upiId ?? '');
+    setPayeeName(next.payeeName ?? '');
+    setAddress(next.inPersonAddress ?? '');
+    setSaved(notice);
+  };
+  const ready = settings.upiId && settings.payeeName && settings.qrFileId;
+  return <div className="rm-stack">
+    {saved && <Notice tone="success">{saved}</Notice>}
+    {!ready && <Notice>Clients cannot pay until the UPI ID, payee name and QR image are all saved.</Notice>}
+    {!settings.inPersonAddress && <Notice>In-person sessions stay unavailable until an address is saved.</Notice>}
+    <Panel title="UPI details and address">
+      <form className="rm-form" noValidate onSubmit={event => {
+        if (!changed) { event.preventDefault(); return; }
+        setSaved(undefined);
+        void details.perform(async signal => {
+          accept(await api<PaymentSettings>(paymentSettingsApi, {
+            method: 'PUT', signal, audience: 'staff', body: { revision: settings.revision, ...changes }
+          }), 'Payment settings saved.');
+        }, { event });
+      }}>
+        <RequestError error={details.error}/>
+        <Field label="UPI ID" hint="For example ruhmaya@okaxis." error={issue(details.error, 'upiId')}>
+          {props => <input {...props} autoComplete="off" spellCheck={false} maxLength={100} disabled={details.pending} value={upiId}
+            onChange={event => { setUpiId(event.target.value); setSaved(undefined); }}/>}
+        </Field>
+        <Field label="Payee name" hint="The name clients see in their UPI app." error={issue(details.error, 'payeeName')}>
+          {props => <input {...props} maxLength={100} disabled={details.pending} value={payeeName}
+            onChange={event => { setPayeeName(event.target.value); setSaved(undefined); }}/>}
+        </Field>
+        <Field label="In-person session address" hint="Sent to clients in their confirmation and reminder emails." error={issue(details.error, 'inPersonAddress')}>
+          {props => <textarea {...props} rows={3} maxLength={500} disabled={details.pending} value={address}
+            onChange={event => { setAddress(event.target.value); setSaved(undefined); }}/>}
+        </Field>
+        <div className="rm-actions"><Action type="submit" disabled={details.pending || !changed}>{details.pending ? 'Saving…' : 'Save details'}</Action></div>
+      </form>
+    </Panel>
+    <Panel title="UPI QR code">
+      <form className="rm-form" noValidate onSubmit={event => {
+        const file = new FormData(event.currentTarget).get('qr');
+        setSaved(undefined);
+        void qr.perform(async signal => {
+          if (!(file instanceof File) || !file.size) throw new ApiError(400, 'VALIDATION', 'Choose a QR image.', undefined, [
+            { path: 'qr', code: 'required', message: 'Choose a PNG or JPEG image.' }
+          ]);
+          accept(await api<PaymentSettings>(paymentSettingsApi + '/qr', { method: 'PUT', signal, audience: 'staff', body: file }), 'QR code saved.');
+          (event.target as HTMLFormElement).reset();
+        }, { event });
+      }}>
+        {settings.qrUrl && <img className="rm-payment-qr" src={settings.qrUrl + '?v=' + encodeURIComponent(settings.qrFileId ?? '')} alt="Current UPI QR code" width={200} height={200}/>}
+        <RequestError error={qr.error}/>
+        <Field label={settings.qrUrl ? 'Replace QR image' : 'QR image'} hint="PNG or JPEG, up to 2 MB." error={issue(qr.error, 'qr')}>
+          {props => <input {...props} name="qr" type="file" accept="image/png,image/jpeg" disabled={qr.pending}/>}
+        </Field>
+        <div className="rm-actions"><Action type="submit" disabled={qr.pending}>{qr.pending ? 'Uploading…' : 'Upload QR code'}</Action></div>
+      </form>
+    </Panel>
+  </div>;
+}
+
+export function OwnerPaymentSettingsPage() {
+  const [revision, refresh] = useState(0);
+  const result = useResource(signal => api<PaymentSettings>(paymentSettingsApi, { signal, audience: 'staff' }), 'owner-payment-settings', revision);
+  return <Page title="Payment settings" intro="The UPI details and QR code clients pay to, and the address for in-person sessions.">
+    {result.loading ? <Notice>Loading payment settings…</Notice>
+      : result.error ? <div className="rm-stack"><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></div>
+        : result.data && <PaymentSettingsEditor key={result.data.revision} initial={result.data}/>}
   </Page>;
 }

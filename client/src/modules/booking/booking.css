@@ -313,3 +313,12 @@
 }
 .booking-proof-notice { padding: 16px; border-radius: 10px; background: #22272c; }
 .booking-proof-notice p { margin: 6px 0 0; }
+
+.booking-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 0 1rem; }
+.booking-filter { font: inherit; font-size: .875rem; padding: .375rem .875rem; border: 1px solid var(--rm-line); border-radius: 999px; background: var(--rm-surface); color: var(--rm-ink); cursor: pointer; }
+.booking-filter[aria-pressed="true"] { background: var(--rm-ink); border-color: var(--rm-ink); color: var(--rm-surface); }
+.booking-filter:focus-visible { outline: 2px solid var(--rm-ink); outline-offset: 2px; }
+.booking-filter:disabled { opacity: .6; cursor: default; }
+.booking-receipt-age { display: block; margin-top: .25rem; }
+.booking-receipt-age[data-age="due"] { color: #8a5a00; font-weight: 600; }
+.booking-receipt-age[data-age="late"] { color: var(--rm-error); font-weight: 600; }

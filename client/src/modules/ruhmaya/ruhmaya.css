@@ -161,6 +161,7 @@ body:has(.ruhmaya) {
   overflow-wrap: anywhere;
 }
 .rm-notice--error { border-color: var(--rm-error); color: var(--rm-error); background: #f9ebe5; }
+.rm-payment-qr { display: block; width: 200px; height: 200px; object-fit: contain; background: #fff; border: 1px solid var(--rm-line, #ddd); border-radius: 8px; }
 .rm-notice--success { border-color: var(--rm-success); color: var(--rm-success); background: #edf3eb; }
 
 .rm-record-list, .rm-session-list, .rm-preferences { display: grid; list-style: none; }

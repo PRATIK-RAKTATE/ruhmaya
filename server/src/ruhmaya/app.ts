@@ -14,6 +14,7 @@ import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
 import { createCalendarTokenProvider, loadCalendarConfig } from '../booking/calendar-config.js';
 import { createGoogleCalendar } from '../booking/google-calendar.js';
+import { createGmailMail, loadMailFrom } from '../booking/gmail.js';
 import { loadLinkConfig } from '../google-account/provider.js';
 import { openGoogleAccounts } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
@@ -98,19 +99,30 @@ export function loadRuhmayaServerConfig(env: NodeJS.ProcessEnv) {
   if (originSetting && publicUrl?.protocol !== 'https:' && publicUrl?.protocol !== 'http:') {
     throw new Error('Set RUHMAYA_ORIGIN to a valid HTTP or HTTPS origin');
   }
-  return { secure, origin: publicUrl?.origin };
+  const trustSetting = env.RUHMAYA_TRUST_PROXY?.trim();
+  if (trustSetting && !/^[1-9]\d?$/.test(trustSetting)) {
+    throw new Error('Set RUHMAYA_TRUST_PROXY to the number of reverse proxies in front of the server (1 to 99)');
+  }
+  return { secure, origin: publicUrl?.origin, trustProxy: trustSetting ? Number(trustSetting) : undefined };
 }
 
 export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const env = options.env ?? process.env;
-  const { secure, origin } = loadRuhmayaServerConfig(env);
-  if (secure && options.booking && typeof options.booking.mail?.send !== 'function') {
-    throw new Error('Configure a mail provider for RUHMAYA booking notices');
+  const { secure, origin, trustProxy } = loadRuhmayaServerConfig(env);
+  const calendarConfig = loadCalendarConfig(env);
+  const mailFrom = loadMailFrom(env);
+  if (mailFrom && !calendarConfig) {
+    throw new Error('RUHMAYA_MAIL_FROM sends through the Google Calendar account; set the RUHMAYA_CALENDAR_* credentials too.');
+  }
+  const googleToken = calendarConfig && createCalendarTokenProvider(calendarConfig.credentials);
+  const bookingMail = options.booking && (options.booking.mail ??
+    (mailFrom && googleToken ? createGmailMail({ from: mailFrom, accessToken: googleToken }) : undefined));
+  if (secure && options.booking && typeof bookingMail?.send !== 'function') {
+    throw new Error('Configure a mail provider for RUHMAYA booking notices (set RUHMAYA_MAIL_FROM)');
   }
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
-  const calendarConfig = loadCalendarConfig(env);
   const linkConfig = loadLinkConfig(env);
   const clientBrowser = options.clients?.browser;
   if (clientBrowser && (!clientBrowser.signInPath.startsWith('/') || clientBrowser.signInPath.startsWith('//') ||
@@ -165,12 +177,13 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const googleAccounts = linkConfig || (meet && options.booking)
       ? await openGoogleAccounts(services, linkConfig, env) : undefined;
     if (googleAccounts) features.push(googleAccounts);
-    const bookingCalendar = options.booking && (options.booking.calendar ?? (calendarConfig && createGoogleCalendar({
+    const bookingCalendar = options.booking && (options.booking.calendar ?? (calendarConfig && googleToken && createGoogleCalendar({
       calendarId: calendarConfig.calendarId,
-      accessToken: createCalendarTokenProvider(calendarConfig.credentials),
+      accessToken: googleToken,
     })));
     const booking = options.booking && await createRuhmayaBookingFeature(services, {
       ...options.booking,
+      mail: bookingMail,
       demoManualPayment: !secure && options.booking.demoManualPayment,
       policy: { ...options.booking.policy, ownerEmail: env.RUHMAYA_OWNER_EMAIL?.trim() || undefined },
       calendar: bookingCalendar,
@@ -234,6 +247,8 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
 
     const app = express();
     app.disable('x-powered-by').disable('etag');
+    // Behind a proxy, read the client address from X-Forwarded-For so per-address sign-in limits apply per visitor.
+    if (trustProxy) app.set('trust proxy', trustProxy);
     app.use((_req, res, next) => {
       res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
       next();

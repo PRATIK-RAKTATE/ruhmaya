@@ -11,11 +11,13 @@ Use a staging HTTPS origin, a staging MongoDB replica set, the staging Google Ca
 | `RUHMAYA_ORIGIN` | `https://staging.ruhmaya.life` | Public origin for booking links and browser requests. |
 | `MONGODB_URI` | `mongodb://mongo-1:27017,mongo-2:27017,mongo-3:27017/?replicaSet=rs0` | Shared application replica set. |
 | `MONGODB_DATABASE` | `ruhmaya_staging` | Staging database name. |
-| `RUHMAYA_DEPLOYMENT_MODULE` | `/etc/ruhmaya/staging.mjs` | Supplies client sign-in, the booking policy and a booking mail provider. |
+| `RUHMAYA_DEPLOYMENT_MODULE` | `/etc/ruhmaya/staging.mjs` | Supplies client sign-in and the booking policy. |
 | `RUHMAYA_STAFF_ACCOUNTS` | `[{"id":"owner","username":"owner","role":"owner","passwordHash":"<generated hash>"}]` | Staging owner account. |
 | `RUHMAYA_OWNER_EMAIL` | `owner@example.test` | Owner’s test inbox. Use `ruhmaya.life@gmail.com` in production. |
 | `RUHMAYA_CALENDAR_ID` | `primary` | Calendar used by the staging organizer. |
 | `RUHMAYA_CALENDAR_CLIENT_ID`, `RUHMAYA_CALENDAR_CLIENT_SECRET`, `RUHMAYA_CALENDAR_REFRESH_TOKEN` | Organizer OAuth credentials | Use the organizer’s Calendar OAuth grant when the module uses the built-in Calendar adapter. |
+| `RUHMAYA_TRUST_PROXY` | `1` | Number of reverse proxies in front of the server. Without it, every visitor shares the proxy's address and ten wrong staff passwords lock out everyone. |
+| `RUHMAYA_MAIL_FROM` | `RUHMAYA <ruhmaya.life@gmail.com>` | Sends booking emails through Gmail as the organizer. The refresh token above must also grant `gmail.send`. |
 | `RUHMAYA_SUBMISSION_POLICY` | `{"intakeRetention":{"days":30,"ownerDeletion":true}}` | Enable Client Onboarding Form submissions with an approved retention policy. |
 
 In the deployment module, set the following values in `booking.policy`. Keep the existing policy’s eligibility and change rules.

@@ -14,7 +14,7 @@ import { matchPath, paths } from '../modules/ruhmaya/routes.js';
 import type { AppRoute, Audience } from '../modules/ruhmaya/routes.js';
 import { SessionProvider, clientSignIn, useSessions } from '../modules/ruhmaya/session.js';
 import type { ClientAccess } from '../modules/ruhmaya/session.js';
-import { OwnerServicesPage, SignInPage, StaffPage } from '../modules/ruhmaya/staff-pages.js';
+import { OwnerPaymentSettingsPage, OwnerServicesPage, SignInPage, StaffPage } from '../modules/ruhmaya/staff-pages.js';
 import { Action, ActionLink, Notice, Page, RequestError, useFormAction, useResource } from '../modules/ruhmaya/ui.js';
 
 const modules = import.meta.glob<{ routes: AppRoute[] }>('../modules/{booking,aladin}/routes.tsx', { eager: true });
@@ -33,6 +33,7 @@ const routes: AppRoute[] = [
   { path: paths.signIn, title: 'Staff sign-in', audience: 'public', Component: SignInPage },
   { path: paths.staff, title: 'Staff workspace', audience: 'staff', Component: StaffPage },
   { path: paths.ownerServices, title: 'Edit services', audience: 'owner', Component: OwnerServicesPage },
+  { path: paths.ownerPaymentSettings, title: 'Payment settings', audience: 'owner', Component: OwnerPaymentSettingsPage },
   { path: paths.ownerIntakes, title: 'Intakes', audience: 'owner', Component: IntakesPage },
   { path: paths.ownerEnquiries, title: 'Enquiries', audience: 'owner', Component: EnquiriesPage },
   { path: '/owner/intakes/:id', title: 'Intake record', audience: 'owner', Component: IntakeRecordPage },
@@ -171,7 +172,7 @@ function Header({ access }: { access: Audience }) {
     ? [{ href: paths.staff, label: 'Workspace' }, { href: paths.ownerBookings, label: 'Bookings' }, ...(staff.account.role === 'owner' ? [
       { href: paths.ownerServices, label: 'Services' }, { href: paths.ownerIntakes, label: 'Intakes' },
       { href: paths.ownerEnquiries, label: 'Enquiries' },
-      { href: paths.ownerSchedule, label: 'Schedule' }
+      { href: paths.ownerSchedule, label: 'Schedule' }, { href: paths.ownerPaymentSettings, label: 'Payments' }
     ] : [])]
     : access === 'client' || client.status === 'ready' ? [
       { href: paths.services, label: 'Services' }

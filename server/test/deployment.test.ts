@@ -62,7 +62,14 @@ test('production startup requires a mail provider when booking notices are confi
   });
   assert(options.booking?.mail && options.booking.policy.notices);
   delete options.booking.mail;
-  await assert.rejects(createRuhmayaApp(options), { message: 'Configure a mail provider for RUHMAYA booking notices' });
+  await assert.rejects(createRuhmayaApp(options), /Configure a mail provider for RUHMAYA booking notices/);
+
+  const calendar = { RUHMAYA_CALENDAR_CLIENT_ID: 'calendar-client', RUHMAYA_CALENDAR_CLIENT_SECRET: 'secret', RUHMAYA_CALENDAR_REFRESH_TOKEN: 'refresh' };
+  await assert.rejects(createRuhmayaApp({ ...options, env: { ...options.env, RUHMAYA_MAIL_FROM: 'ruhmaya.life@gmail.com' } }),
+    /RUHMAYA_MAIL_FROM sends through the Google Calendar account/);
+  // With RUHMAYA_MAIL_FROM and Calendar credentials, Gmail satisfies the mail check; startup then stops at the fixture database.
+  await assert.rejects(createRuhmayaApp({ ...options, env: { ...options.env, ...calendar, RUHMAYA_MAIL_FROM: 'RUHMAYA <ruhmaya.life@gmail.com>' } }),
+    (error: Error) => !/mail provider|RUHMAYA_MAIL_FROM/.test(error.message));
 });
 
 test('server entry point loads Booking and Aladin from deployment configuration', { skip: !mongoUri, timeout: 20_000 }, async t => {
