@@ -1,0 +1,11 @@
+{
+  // Static RUHMAYA website only. The build copies ruhmaya.html to index.html:
+  //   npm ci && npm run build -w client && cp server/dist/ruhmaya-client/ruhmaya.html server/dist/ruhmaya-client/index.html
+  // Booking, payments, sign-in, forms and the owner area need the Node server and will not work here.
+  "name": "ruhmaya",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./server/dist/ruhmaya-client",
+    "not_found_handling": "single-page-application"
+  }
+}
