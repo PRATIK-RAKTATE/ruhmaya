@@ -5,6 +5,10 @@
   // and hides every link to them. Deploy the Node server and switch to the full build to bring them back.
   "name": "ruhmaya",
   "compatibility_date": "2026-12-01",
+  // `wrangler deploy` builds dist/site itself, so a different dashboard build command can't break the deploy.
+  "build": {
+    "command": "npm run build:site"
+  },
   "assets": {
     "directory": "./dist/site",
     "not_found_handling": "single-page-application"
