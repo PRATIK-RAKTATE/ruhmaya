@@ -37,11 +37,11 @@ export async function api<T = void>(path: string, options: Options = {}): Promis
   const combined = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
-  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  if (body !== undefined) headers.set('Content-Type', body instanceof Blob ? body.type : 'application/json');
   let response: Response;
   try {
     response = await fetch(url, { ...init, headers, signal: combined, credentials: 'same-origin', redirect: 'error',
-      cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body) });
+      cache: 'no-store', body: body instanceof Blob ? body : JSON.stringify(body) });
   } catch (error) {
     combined?.throwIfAborted();
     throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server. Try again.');

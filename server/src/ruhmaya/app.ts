@@ -14,6 +14,7 @@ import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
 import { createCalendarTokenProvider, loadCalendarConfig } from '../booking/calendar-config.js';
 import { createGoogleCalendar } from '../booking/google-calendar.js';
+import { createGmailMail, loadMailFrom } from '../booking/gmail.js';
 import { loadLinkConfig } from '../google-account/provider.js';
 import { openGoogleAccounts } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
@@ -21,11 +22,13 @@ import { createMeetPresenceFeature } from '../meet/routes.js';
 import { openRecordingStorage } from '../recordings/storage.js';
 import { createManualRecordingConsentFeature, createRecordingConsentFeature } from '../recording-consent/routes.js';
 import { RecordingConsentStore } from '../recording-consent/store.js';
-import { Catalogue, serviceId } from './catalogue.js';
+import { Catalogue, offerId, offerOf, programmeId, programmeOf } from './catalogue.js';
+import { BusinessSettingsStore, paymentQrUrl, qrLimit } from './business-settings.js';
+import type { BusinessSettings } from './business-settings.js';
 import { Chat } from './chat.js';
 import { UserContext } from './history.js';
 import type { HistorySources } from './history.js';
-import { checkOrigin, handleError, id, missing, unauthenticated, uuid } from './http.js';
+import { checkOrigin, forbidden, handleError, id, missing, Problem, unauthenticated, uuid } from './http.js';
 import { Records } from './records.js';
 import { loadStaffAccounts, StaffSessions } from './staff.js';
 import { loadSubmissionPolicy, Submissions } from './submissions.js';
@@ -46,6 +49,7 @@ export interface FeatureServices {
   submissions: Submissions;
   context: UserContext;
   chat: Chat;
+  businessSettings?(): Promise<BusinessSettings>;
   principal(req: Request): Principal;
 }
 
@@ -76,24 +80,50 @@ export interface RuhmayaOptions {
 
 const json = express.json({ limit: '256kb', strict: true });
 const intakeJson = express.json({ limit: '3mb', strict: true });
+const qrBody = express.raw({ type: () => true, limit: qrLimit, inflate: false });
 const privateResponse: RequestHandler = (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   res.vary('Cookie');
   next();
 };
 const notFound: RequestHandler = () => { throw missing(); };
-const applicationPaths = /^\/(?:$|(?:services|enquiry|contact|intake|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
+const applicationPaths = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
 const bundledApplicationDirectory = import.meta.url.endsWith('.ts') ? '../../dist/ruhmaya-client/' : '../ruhmaya-client/';
+
+export function loadRuhmayaServerConfig(env: NodeJS.ProcessEnv) {
+  const secure = env.BRAINER_MODE !== 'memory';
+  const originSetting = env.RUHMAYA_ORIGIN?.trim();
+  if (secure && !originSetting) throw new Error('Set RUHMAYA_ORIGIN to the public application origin');
+  if (secure && !env.MONGODB_URI?.trim()) throw new Error('Set MONGODB_URI for the application database');
+  const publicUrl = originSetting ? URL.parse(originSetting) : undefined;
+  if (originSetting && publicUrl?.protocol !== 'https:' && publicUrl?.protocol !== 'http:') {
+    throw new Error('Set RUHMAYA_ORIGIN to a valid HTTP or HTTPS origin');
+  }
+  const trustSetting = env.RUHMAYA_TRUST_PROXY?.trim();
+  if (trustSetting && !/^[1-9]\d?$/.test(trustSetting)) {
+    throw new Error('Set RUHMAYA_TRUST_PROXY to the number of reverse proxies in front of the server (1 to 99)');
+  }
+  return { secure, origin: publicUrl?.origin, trustProxy: trustSetting ? Number(trustSetting) : undefined };
+}
 
 export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const env = options.env ?? process.env;
+  const { secure, origin, trustProxy } = loadRuhmayaServerConfig(env);
+  const calendarConfig = loadCalendarConfig(env);
+  const mailFrom = loadMailFrom(env);
+  if (mailFrom && !calendarConfig) {
+    throw new Error('RUHMAYA_MAIL_FROM sends through the Google Calendar account; set the RUHMAYA_CALENDAR_* credentials too.');
+  }
+  const googleToken = calendarConfig && createCalendarTokenProvider(calendarConfig.credentials);
+  const bookingMail = options.booking && (options.booking.mail ??
+    (mailFrom && googleToken ? createGmailMail({ from: mailFrom, accessToken: googleToken }) : undefined));
+  if (secure && options.booking && typeof bookingMail?.send !== 'function') {
+    throw new Error('Configure a mail provider for RUHMAYA booking notices (set RUHMAYA_MAIL_FROM)');
+  }
   const accounts = loadStaffAccounts(env.RUHMAYA_STAFF_ACCOUNTS);
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
-  const calendarConfig = loadCalendarConfig(env);
   const linkConfig = loadLinkConfig(env);
-  const secure = env.BRAINER_MODE !== 'memory';
-  const origin = env.RUHMAYA_ORIGIN && new URL(env.RUHMAYA_ORIGIN).origin || undefined;
   const clientBrowser = options.clients?.browser;
   if (clientBrowser && (!clientBrowser.signInPath.startsWith('/') || clientBrowser.signInPath.startsWith('//') ||
       /[\\\x00-\x20\x7f#]/.test(clientBrowser.signInPath))) {
@@ -123,6 +153,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const access = new Access(records, options.clients?.actions);
     const staff = new StaffSessions(records, accounts, secure);
     const catalogue = new Catalogue(records, access);
+    const business = new BusinessSettingsStore(records, access);
     let email = options.email;
     const historySources = { ...options.history };
     const submissions = new Submissions(records, access, policy, () => email);
@@ -130,6 +161,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const context = new UserContext(records, access, submissions, chat, historySources);
     const services: FeatureServices = {
       db: records.db, brainer: management.brainer, access, catalogue, submissions, context, chat,
+      businessSettings: () => business.businessSettings(),
       principal(req) {
         const principal = principals.get(req);
         if (!principal) throw unauthenticated();
@@ -138,24 +170,32 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     };
     try {
       await records.ready();
-      await Promise.all([catalogue.initialize(), submissions.initialize()]);
+      await Promise.all([catalogue.initialize(), submissions.initialize(), business.initialize()]);
     } catch (error) {
       throw new Error('Could not initialize RUHMAYA records', { cause: error });
     }
     const googleAccounts = linkConfig || (meet && options.booking)
       ? await openGoogleAccounts(services, linkConfig, env) : undefined;
     if (googleAccounts) features.push(googleAccounts);
-    const bookingCalendar = options.booking && (options.booking.calendar ?? (calendarConfig && createGoogleCalendar({
+    const bookingCalendar = options.booking && (options.booking.calendar ?? (calendarConfig && googleToken && createGoogleCalendar({
       calendarId: calendarConfig.calendarId,
-      accessToken: createCalendarTokenProvider(calendarConfig.credentials),
+      accessToken: googleToken,
     })));
     const booking = options.booking && await createRuhmayaBookingFeature(services, {
       ...options.booking,
+      mail: bookingMail,
+      demoManualPayment: !secure && options.booking.demoManualPayment,
+      policy: { ...options.booking.policy, ownerEmail: env.RUHMAYA_OWNER_EMAIL?.trim() || undefined },
       calendar: bookingCalendar,
       isInstructor: options.booking.isInstructor ?? (id => staff.isInstructor(id)),
       publishConfirmations: options.aladin?.runFollowUps === true
-    });
-    if (booking) features.push(booking.feature);
+    }, origin);
+    if (booking) {
+      features.push(booking.feature);
+      if (secure && !env.RUHMAYA_OWNER_EMAIL?.trim()) {
+        logger.warn({ event: 'ruhmaya_owner_email_missing', reason: 'Set RUHMAYA_OWNER_EMAIL to receive owner booking notices' });
+      }
+    }
     const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking, googleAccounts?.readParticipants);
     if (meetPresence) features.push(meetPresence);
     const local = meetPresence && (booking || (env.NODE_ENV === 'development' && meetPresence.readManualRecordingRoster))
@@ -207,6 +247,8 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
 
     const app = express();
     app.disable('x-powered-by').disable('etag');
+    // Behind a proxy, read the client address from X-Forwarded-For so per-address sign-in limits apply per visitor.
+    if (trustProxy) app.set('trust proxy', trustProxy);
     app.use((_req, res, next) => {
       res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
       next();
@@ -220,6 +262,15 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       if (!principal) throw unauthenticated();
       principals.set(req, principal);
       next();
+    };
+    const ownerApiAccess: RequestHandler = async (req, _res, next) => {
+      const principal = await staff.authenticate(req);
+      if (principal) {
+        principals.set(req, principal);
+        return next();
+      }
+      if (await authenticateClient(req)) throw forbidden();
+      throw unauthenticated();
     };
     const clientOnly: RequestHandler = async (req, _res, next) => {
       if (!options.clients) throw missing();
@@ -250,14 +301,37 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     sessions.use(notFound);
     app.use('/api/staff/session', sessions);
 
+    app.get('/api/ruhmaya/payment-settings', async (_req, res) => {
+      res.set('Cache-Control', 'no-store').json(await business.publicSettings());
+    });
+    app.get(paymentQrUrl, async (_req, res) => {
+      const qr = await business.readQr();
+      res.set({ 'Cache-Control': 'public, max-age=300', 'Content-Type': qr.contentType }).send(qr.bytes);
+    });
+
+    const paymentSettings = express.Router();
+    paymentSettings.use(privateResponse, sameOrigin, ownerApiAccess);
+    paymentSettings.get('/', async (req, res) => res.json(await business.staffSettings(services.principal(req))));
+    paymentSettings.put('/', json, async (req, res) => res.json(await business.update(services.principal(req), req.body)));
+    paymentSettings.put('/qr', async (req, _res, next) => {
+      await access.require(services.principal(req), 'service:edit');
+      next();
+    }, (req, res, next) => qrBody(req, res, error => {
+      next(error?.type === 'entity.too.large' ? new Problem(413, 'qr_too_large', 'The QR image must be 2 MB or smaller.') : error);
+    }), async (req, res) => {
+      res.json(await business.replaceQr(services.principal(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)));
+    });
+    app.use('/api/ruhmaya/staff/payment-settings', paymentSettings, notFound);
+
     const publicApi = express.Router();
     publicApi.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
     publicApi.get('/services', async (_req, res) => res.json(await catalogue.list()));
     publicApi.get('/client-access', (_req, res) => res.json(clientBrowser ? {
       signInPath: clientBrowser.signInPath, signInBeforeIntake: clientBrowser.signInBeforeIntake === true
     } : null));
-    publicApi.get('/services/:serviceId', async (req, res) => res.json(await catalogue.get(serviceId.parse(req.params.serviceId))));
-    publicApi.get('/intake/:serviceId', (req, res) => res.json(submissions.form(serviceId.parse(req.params.serviceId))));
+    publicApi.get('/services/:serviceId', async (req, res) => res.json(await catalogue.get(offerOf(req.params.serviceId) ?? offerId.parse(req.params.serviceId))));
+    publicApi.get('/intake/:serviceId', (req, res) =>
+      res.json(submissions.form(programmeOf(req.params.serviceId) ?? programmeId.parse(req.params.serviceId))));
     publicApi.post('/intake', sameOrigin, intakeJson, async (req, res) => {
       const client = await authenticateClient(req);
       if (clientBrowser?.signInBeforeIntake && !client) throw unauthenticated();
@@ -272,7 +346,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       res.json(await catalogue.list());
     });
     owner.patch('/services/:serviceId', json, async (req, res) =>
-      res.json(await catalogue.edit(services.principal(req), serviceId.parse(req.params.serviceId), req.body)));
+      res.json(await catalogue.edit(services.principal(req), req.params.serviceId, req.body)));
     owner.get('/instructors', async (req, res) => {
       await access.require(services.principal(req), 'assignment:edit');
       res.json(staff.instructors());
@@ -326,6 +400,10 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       });
     }
 
+    if (booking?.feature.owner) {
+      app.use('/api/booking/staff', privateResponse, sameOrigin, ownerApiAccess, booking.feature.owner.router, notFound);
+    }
+    if (booking?.feature.public) app.use('/api/booking', booking.feature.public.router);
     const callbacks = express.Router();
     for (const feature of features) {
       if (feature.public) publicApi.use(feature.public.path, sameOrigin, feature.public.router);
@@ -338,6 +416,9 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     app.use('/api/owner', owner, notFound);
     app.use('/api/client', clientApi, notFound);
     app.use('/api/callbacks', callbacks, notFound);
+    if (booking?.feature.client) {
+      app.use('/api/booking', privateResponse, sameOrigin, clientOnly, booking.feature.client.router, notFound);
+    }
 
     const managementOnly: RequestHandler = async (req, res, next) => {
       const principal = await staff.authenticate(req);
@@ -360,7 +441,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     app.use(privateResponse, managementOnly, sameOrigin, management.app, notFound);
     app.use(handleError);
     let closing: Promise<void> | undefined;
-    return { app, services, close: () => closing ??= closeResources() };
+    return { app, services, booking, close: () => closing ??= closeResources() };
   } catch (error) {
     await closeResources();
     throw error;

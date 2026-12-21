@@ -30,6 +30,7 @@ export const paths = {
   ownerBookings: '/owner/bookings',
   ownerBooking: (id: string) => '/owner/bookings/' + segment(id),
   ownerSchedule: '/owner/schedule',
+  ownerPaymentSettings: '/owner/payment-settings',
   reflect: '/reflect',
   visitorAssistant: '/assistant',
   clientAssistant: '/client/assistant',

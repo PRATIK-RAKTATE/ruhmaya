@@ -87,7 +87,14 @@ export function RequestError({ error }: { error: unknown }) {
 }
 
 export function focusValidation(form: HTMLFormElement) {
-  requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+  requestAnimationFrame(() => {
+    const invalid = form.querySelectorAll<HTMLElement>('[aria-invalid="true"]');
+    invalid.forEach(field => {
+      const section = field.closest('details');
+      if (section) section.open = true;
+    });
+    invalid[0]?.focus();
+  });
 }
 
 export function useFormAction() {

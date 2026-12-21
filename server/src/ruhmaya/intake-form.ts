@@ -1,15 +1,15 @@
-import type { ServiceId } from './catalogue.js';
+import type { ProgrammeId } from './catalogue.js';
 import type { IntakeForm } from './submissions.js';
 
 export const DEFAULT_INTAKE_CONSENT =
   'I consent to RUHMAYA storing my intake responses for session preparation.';
 
-/** Build the RUHMAYA Client Intake Form matching the reference PDF specification. */
-export function createRuhmayaIntakeForm(serviceId: ServiceId, consent = DEFAULT_INTAKE_CONSENT): IntakeForm {
+/** Build the RUHMAYA Client Onboarding Form matching the reference PDF specification. */
+export function createRuhmayaIntakeForm(serviceId: ProgrammeId, consent = DEFAULT_INTAKE_CONSENT): IntakeForm {
   return {
     serviceId,
-    version: 'v2',
-    title: 'Client Intake Form',
+    version: 'v3',
+    title: 'Client Onboarding Form',
     subtitle: 'Your first step towards understanding yourself better.',
     welcome: {
       heading: 'Welcome to RUHMAYA',

@@ -2,8 +2,8 @@ import { Action, Notice } from '../ruhmaya/ui.js';
 import type { ReactNode } from 'react';
 import { localTime, safeHttps, stateLabel } from './support.js';
 
-export function BookingSurface({ children }: { children: ReactNode }) {
-  return <div className="ruhmaya-booking"><div className="booking-wrap">{children}</div></div>;
+export function BookingSurface({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <div className={`ruhmaya-booking ${className}`}><div className="booking-wrap">{children}</div></div>;
 }
 
 export function PageHeading({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {

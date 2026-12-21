@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { BookingError, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, clientRejectionReason, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
-  Appointment, BookingDependencies, Draft, FollowUpGuard, MailRecord, MailSource, NoticeKind, Purchase, Webhook,
+  Appointment, BookingDependencies, BookingNoticeKind, Draft, FollowUpGuard, MailRecord, MailSource, Notice,
+  PaymentAttempt, PaymentNotice, PaymentNoticeKind, Purchase, Webhook,
 } from './contracts.js';
 import type { BookingData, BookingStore } from './store.js';
 
@@ -10,6 +11,9 @@ const draftSchema = z.object({
   to: z.email().max(320),
   subject: z.string().min(1).max(250).regex(/^[^\r\n]+$/),
   text: z.string().min(1).max(25_000),
+});
+const noticeDraftSchema = draftSchema.extend({
+  html: z.string().min(1).max(50_000).optional(),
 });
 const receiptSchema = z.object({
   eventId: z.string().min(1).max(256),
@@ -99,9 +103,14 @@ export class Email<P> {
   }
 
   async status(principal: P, source: MailSource) {
-    const target = source.type === 'booking'
-      ? purchaseTarget(await this.bookingPurchase(source.id), source.id)
-      : {};
+    let target = {};
+    if (source.type === 'booking') target = purchaseTarget(await this.bookingPurchase(source.id), source.id);
+    if (source.type === 'payment') {
+      const attempt = await this.store.get('payments', source.id);
+      const purchase = attempt && await this.store.get('purchases', attempt.purchaseId);
+      if (!purchase) throw new BookingError(404, 'payment_attempt_not_found');
+      target = purchaseTarget(purchase);
+    }
     await requireAccess(this.deps.access, principal, 'email:read', { ...target, source });
     const records = await this.store.find('email', { 'source.type': source.type, 'source.id': source.id });
     return records.map(deliveryView);
@@ -134,15 +143,25 @@ export class Email<P> {
     }
   }
 
-  async queueNotice(data: BookingData, purchase: Purchase, session: Appointment, kind: NoticeKind, refreshOnly = false, skip = new Set<string>()) {
+  async queueNotice(data: BookingData, purchase: Purchase, session: Appointment, kind: BookingNoticeKind, refreshOnly = false, skip = new Set<string>()) {
     const updated = new Set<string>();
-    if (!this.deps.policy.notices) return updated;
+    const { notices, ownerEmail, reminderBeforeMinutes } = this.deps.policy;
+    if (!notices) return updated;
     const now = this.now();
-    let dueAt = now;
+    let timings: { before?: number; dueAt: number; legacy?: MailRecord }[] = [{ dueAt: now }];
     if (kind === 'reminder') {
-      const before = this.deps.policy.reminderBeforeMinutes;
-      if (before === undefined || session.start <= now) return updated;
-      dueAt = Math.max(now, session.start - before * minute);
+      if (!reminderBeforeMinutes) return updated;
+      const [legacy] = await data.find('email', {
+        'booking.sessionId': session._id, 'booking.revision': session.revision, 'booking.kind': kind,
+        'booking.reminderBeforeMinutes': { $exists: false }, to: purchase.buyer.email,
+      }, { limit: 1 });
+      // A reminder queued under the previous ID scheme already owns this session revision.
+      timings = legacy
+        ? [{ before: (session.start - legacy.dueAt) / minute, dueAt: legacy.dueAt, legacy }]
+        : reminderBeforeMinutes.map(before => ({ before, dueAt: session.start - before * minute }));
+      timings = timings.filter(({ dueAt, legacy }) => dueAt > now &&
+        (!legacy || (legacy.status === 'queued' && legacy.attempts.length === 0)));
+      if (!timings.length) return updated;
     }
     const format = new Intl.DateTimeFormat('en-IN', { timeZone: session.zone, dateStyle: 'long', timeStyle: 'short' });
     const programmeSessions = [];
@@ -152,48 +171,113 @@ export class Email<P> {
         if (item) programmeSessions.push({ number: index + 1, start: new Date(item.start).toISOString(), zone: item.zone, status: item.status });
       }
     }
-    const notice = {
+    const notice: Notice = {
       kind, serviceName: purchase.service.name, start: new Date(session.start).toISOString(),
+      programme: purchase.service.programme ?? purchase.service.id.replace(/-(online|in-person)$/, ''), online: purchase.service.online,
       end: new Date(session.end).toISOString(), localStart: format.format(session.start), localEnd: format.format(session.end),
       zone: session.zone, purchaseId: purchase._id, sessionId: session._id, sessionCount: purchase.sessionIds.length,
       sessionNumber: purchase.sessionIds.indexOf(session._id) + 1, visitorEmail: purchase.buyer.email,
       programmeSessions: programmeSessions.length ? programmeSessions : undefined,
       joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' ? session.calendar.joinUrl : undefined,
+      onboardingFormPending: await isOnboardingFormPending(purchase, this.deps.access).catch(() => false),
     };
-    let drafts;
-    try {
-      const seen = new Set<string>();
-      drafts = this.deps.policy.notices(notice).map(({ recipientKey, draft }) => {
-        if (!recipientKey || seen.has(recipientKey)) throw new Error('Invalid booking notice recipient key');
-        seen.add(recipientKey);
-        return { recipientKey, message: draftSchema.parse(draft) };
-      });
-    } catch {
-      const id = hash(['booking_notice_failure', session._id, session.revision, kind]);
-      await data.put('email', {
-        _id: id, source: { type: 'booking', id: session._id }, status: 'failed',
-        to: '', subject: '', text: '', dueAt, createdAt: now, attempts: [], failure: 'notice_configuration_invalid',
-        booking: { purchaseId: purchase._id, sessionId: session._id, revision: session.revision, kind },
-      });
-      return updated;
-    }
-    for (const { recipientKey, message } of drafts) {
-      if (skip.has(message.to)) continue;
-      const id = hash(['booking', session._id, session.revision, kind, recipientKey]);
-      const existing = await data.get('email', id);
-      if (refreshOnly && !existing) continue;
-      if (existing && ((!refreshOnly && kind !== 'reminder') || existing.status !== 'queued' || existing.attempts.length > 0)) continue;
-      await data.put('email', {
-        ...message, _id: id, source: { type: 'booking', id: session._id }, status: 'queued',
-        dueAt: existing?.dueAt ?? dueAt, createdAt: existing?.createdAt ?? now, attempts: [],
-        booking: {
-          purchaseId: purchase._id, sessionId: session._id, revision: session.revision, kind,
-          includesJoiningDetails: Boolean(notice.joinUrl && message.text.includes(notice.joinUrl)),
-        },
-      });
-      updated.add(message.to);
+    const source = { type: 'booking', id: session._id } as const;
+    const booking = { purchaseId: purchase._id, sessionId: session._id, revision: session.revision, kind };
+    for (const { before, dueAt, legacy } of timings) {
+      const metadata = before === undefined ? booking : { ...booking, reminderBeforeMinutes: before };
+      const failure = async (recipientKey?: string) => {
+        const id = hash(['booking_notice_failure', session._id, session.revision, kind, recipientKey, before]);
+        await this.recordNoticeFailure(data, id, source, dueAt, now, metadata);
+      };
+      let drafts;
+      try {
+        const rendered = await notices({ ...notice, reminderBeforeMinutes: before });
+        const keys = rendered.map(item => item.recipientKey);
+        if (keys.includes('') || new Set(keys).size !== keys.length) throw new Error('Invalid booking notice recipient key');
+        const client = rendered.find(item => item.recipientKey !== 'owner' && item.draft?.to === notice.visitorEmail);
+        if (kind === 'reminder') {
+          drafts = client ? [client] : [];
+        } else {
+          drafts = rendered.filter(item => item.recipientKey !== 'owner');
+          const copy = rendered.find(item => item.recipientKey === 'owner') ?? client;
+          if (ownerEmail && copy) drafts.push({ recipientKey: 'owner', draft: { ...copy.draft, to: ownerEmail } });
+        }
+      } catch {
+        await failure();
+        continue;
+      }
+      for (const { recipientKey, draft } of drafts) {
+        if (skip.has(draft?.to)) continue;
+        const key = ['booking', session._id, session.revision, kind, recipientKey];
+        const id = legacy?._id ?? hash(before === undefined ? key : [...key, before]);
+        const existing = legacy ?? await data.get('email', id);
+        if (refreshOnly && !existing) continue;
+        if (existing && ((!refreshOnly && kind !== 'reminder') || existing.status !== 'queued' || existing.attempts.length > 0)) continue;
+        const parsed = noticeDraftSchema.safeParse(draft);
+        if (!parsed.success) {
+          await failure(recipientKey);
+          continue;
+        }
+        const message = parsed.data;
+        await data.put('email', {
+          ...message, _id: id, source, status: 'queued',
+          dueAt: existing?.dueAt ?? dueAt, createdAt: existing?.createdAt ?? now, attempts: [],
+          booking: {
+            // Keep previously queued reminders recognizable across later calendar refreshes.
+            ...(legacy ? booking : metadata),
+            includesJoiningDetails: Boolean(notice.joinUrl && message.text.includes(notice.joinUrl)),
+          },
+        });
+        updated.add(message.to);
+      }
     }
     return updated;
+  }
+
+  async queuePaymentNotice(data: BookingData, purchase: Purchase, attempt: PaymentAttempt, kind: PaymentNoticeKind): Promise<void> {
+    const { paymentNotice, ownerEmail } = this.deps.policy;
+    const to = kind === 'receipt_to_verify' ? ownerEmail : purchase.buyer.email;
+    if (!paymentNotice || !to) return;
+    const id = hash(['payment', attempt._id, kind, kind === 'receipt_to_verify' ? 'owner' : 'visitor']);
+    if (await data.get('email', id)) return;
+    const source = { type: 'payment', id: attempt._id } as const;
+    const now = this.now();
+    const firstSession = kind === 'receipt_received' && purchase.sessionIds[0]
+      ? await data.get('sessions', purchase.sessionIds[0]) : undefined;
+    const details = {
+      purchaseId: purchase._id, serviceName: purchase.service.name, online: purchase.service.online,
+      visitorEmail: purchase.buyer.email, amountMinor: attempt.amountMinor, currency: attempt.currency,
+    };
+    let message: Draft;
+    try {
+      let notice: PaymentNotice;
+      if (kind === 'payment_rejected') {
+        const reason = clientRejectionReason(attempt);
+        if (!reason) throw new Error('Missing review reason');
+        notice = { ...details, kind, reason, heldUntil: purchase.expiresAt };
+      } else {
+        if (!attempt.reference) throw new Error('Missing payment reference');
+        if (kind === 'receipt_received') {
+          if (!firstSession || !attempt.receipt) throw new Error('Missing receipt details');
+          notice = { ...details, kind, reference: attempt.reference, firstSessionStart: firstSession.start, uploadedAt: attempt.receipt.uploadedAt };
+        } else {
+          notice = { ...details, kind, reference: attempt.reference };
+        }
+      }
+      message = noticeDraftSchema.parse({ ...paymentNotice(notice), to });
+    } catch {
+      await this.recordNoticeFailure(data, id, source, now, now);
+      return;
+    }
+    await data.put('email', { ...message, _id: id, source, status: 'queued', dueAt: now, createdAt: now, attempts: [] });
+  }
+
+  private async recordNoticeFailure(data: BookingData, id: string, source: MailSource, dueAt: number, createdAt: number,
+    booking?: MailRecord['booking']) {
+    await data.put('email', {
+      _id: id, source, status: 'failed', to: '', subject: '', text: '', dueAt, createdAt, attempts: [],
+      failure: 'notice_configuration_invalid', booking,
+    });
   }
 
   async runDue() {
@@ -272,7 +356,8 @@ export class Email<P> {
     if (!mail || !this.deps.mail) return;
     let providerMessageId: string | undefined;
     try {
-      const result = await this.deps.mail.send({ id, to: mail.to, subject: mail.subject, text: mail.text },
+      const { to, subject, text, html } = mail;
+      const result = await this.deps.mail.send({ id, to, subject, text, ...(html === undefined ? {} : { html }) },
         AbortSignal.timeout(30_000));
       if (result.providerMessageId && result.providerMessageId.length <= 256) providerMessageId = result.providerMessageId;
     } catch { /* Unacknowledged sends reuse the same provider key. */ }

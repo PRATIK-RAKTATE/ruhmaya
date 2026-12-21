@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:site
+      - run: npm audit --omit=dev --audit-level=high
+
+  mongo:
+    # The replica-set tests the default run skips (transactions, indexes, concurrent approvals).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MONGO_URI: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Start MongoDB 7 replica set
+        run: |
+          docker run -d --name rm-mongo --ulimit nofile=64000:64000 -p 27017:27017 mongo:7 --replSet rs0
+          for i in $(seq 30); do docker exec rm-mongo mongosh --quiet --eval 'db.runCommand({ ping: 1 })' && break; sleep 2; done
+          docker exec rm-mongo mongosh --quiet --eval 'rs.initiate()'
+          for i in $(seq 30); do [ "$(docker exec rm-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ] && break; sleep 2; done
+      - run: npm ci
+      - run: npm test -w server
+        env:
+          RUHMAYA_BOOKING_TEST_MONGO: ${{ env.MONGO_URI }}
+          RUHMAYA_TEST_MONGODB_URI: ${{ env.MONGO_URI }}
+          BRAINER_TEST_MONGODB_URI: ${{ env.MONGO_URI }}

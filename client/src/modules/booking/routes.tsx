@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { api } from '../ruhmaya/api.js';
-import { useIntakeReceipts } from '../ruhmaya/intake-receipts.js';
 import { useNavigation } from '../ruhmaya/navigation.js';
 import { IntakeFields } from '../ruhmaya/public-pages.js';
 import { paths } from '../ruhmaya/routes.js';
@@ -19,7 +18,6 @@ import './booking.css';
 
 function BookRoute({ params, search }: PageProps) {
   const { client, restoreClient } = useSessions();
-  const receipts = useIntakeReceipts();
   const navigation = useNavigation();
   const [revision, refresh] = useState(0);
   const access = useResource(signal => api<ClientAccess | null>('/api/public/client-access', { signal }), 'client-access', revision);
@@ -28,11 +26,19 @@ function BookRoute({ params, search }: PageProps) {
       !access.data || client.status === 'unconfigured' ? { state: 'unconfigured' } :
         client.status === 'ready' ? { state: 'authenticated', id: client.account.id } : { state: 'anonymous' };
   return <BookPage serviceId={params.serviceId} signInReturn={search.get(bookingReturnParam) ?? undefined} integration={{
-    client: identity, acceptedIntake: params.serviceId ? receipts.get(params.serviceId) : undefined,
+    client: identity,
     clientSignIn: returnTo => access.data ? clientSignIn(access.data, returnTo) : undefined,
     retryIdentity: () => { refresh(value => value + 1); void restoreClient(); },
-    navigate: navigation.navigate, clearIntake: receipts.clear, enquiryPath: paths.enquiry, Intake: IntakeFields,
+    navigate: navigation.navigate, enquiryPath: paths.enquiry,
   }}/>;
+}
+
+function ResultRoute({ params, search }: PageProps) {
+  const { client } = useSessions();
+  const purchaseId = params.purchaseId ?? search.get('purchase');
+  if (!purchaseId) return <BookRoute params={{}} search={search}/>;
+  return client.status === 'ready' ? <ResultPage purchaseId={purchaseId}
+    integration={{ client: { state: 'authenticated', id: client.account.id }, enquiryPath: paths.enquiry, Intake: IntakeFields }}/> : null;
 }
 
 function StaffRoute({ params, search, schedule }: PageProps & { schedule?: boolean }) {
@@ -51,13 +57,11 @@ function StaffRoute({ params, search, schedule }: PageProps & { schedule?: boole
 }
 
 export const routes: AppRoute[] = [
+  { path: '/intake/:serviceId', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/book', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/book/:serviceId', title: 'Book an appointment', audience: 'public', Component: BookRoute },
-  { path: '/booking/result/:purchaseId', title: 'Booking result', audience: 'client', Component: ({ params }) => {
-    const { client } = useSessions();
-    return client.status === 'ready' ? <ResultPage purchaseId={params.purchaseId}
-      integration={{ client: { state: 'authenticated', id: client.account.id }, enquiryPath: paths.enquiry }}/> : null;
-  } },
+  { path: '/booking/result/:purchaseId', title: 'Booking result', audience: 'client', Component: ResultRoute },
+  { path: '/onboarding/:serviceId', title: 'Client Onboarding Form', audience: 'client', Component: ResultRoute },
   { path: paths.ownerBookings, title: 'Bookings', audience: 'staff', Component: StaffRoute },
   { path: '/owner/bookings/:purchaseId', title: 'Booking details', audience: 'staff', Component: StaffRoute },
   { path: paths.ownerSchedule, title: 'Working hours', audience: 'owner', Component: props => <StaffRoute {...props} schedule/> },

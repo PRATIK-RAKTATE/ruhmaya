@@ -17,7 +17,7 @@ type Enquiry = RecordBase & { kind: 'enquiry'; name: string; email: string; area
 type Submission = Intake | Enquiry;
 type SubmissionPage = { items: Submission[]; nextCursor: string | null };
 
-const title = (kind: Kind) => kind === 'intakes' ? 'Intakes' : 'Enquiries';
+const title = (kind: Kind) => kind === 'intakes' ? 'Onboarding Forms' : 'Enquiries';
 const listPath = (kind: Kind) => '/owner/' + kind;
 function withCursor(path: string, value?: string | null) {
   return value ? path + '?' + new URLSearchParams({ before: value }) : path;
@@ -66,7 +66,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
   const result = useResource(signal => api<Submission>(endpoint, { signal }), endpoint, revision);
   const record = result.data;
 
-  return <Page title={record ? recordName(record) : kind === 'intakes' ? 'Intake record' : 'Enquiry record'} back={{ href: back, label: title(kind) }}>
+  return <Page title={record ? recordName(record) : kind === 'intakes' ? 'Onboarding form' : 'Enquiry record'} back={{ href: back, label: title(kind) }}>
     <div className="rm-stack">
       {result.loading ? <Notice>Loading record…</Notice> : result.error ? <div className="rm-stack">
         <RequestError error={result.error}/><div className="rm-actions"><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></div>

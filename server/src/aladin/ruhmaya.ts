@@ -1,4 +1,5 @@
-import type { Catalogue, ServiceId } from '../ruhmaya/catalogue.js';
+import { offerOf, programmeOf } from '../ruhmaya/catalogue.js';
+import type { Catalogue, OfferId } from '../ruhmaya/catalogue.js';
 import type { Principal } from '../ruhmaya/access.js';
 import type { UserContext as History } from '../ruhmaya/history.js';
 import { BookingError } from '../booking/contracts.js';
@@ -87,10 +88,14 @@ export function bookingSessionAccess(
 export function catalogueContent(
   catalogue: Pick<Catalogue, 'list'>,
   content: Omit<PublicContent, 'catalogue'>,
-  paths: (id: ServiceId, schedulingEligible: boolean) => { offeringPath: string; bookingPath?: string }
+  paths: (id: OfferId, schedulingEligible: boolean) => { offeringPath: string; bookingPath?: string }
 ): PublicContent {
+  // Content written before offers names the legacy service id; it means the online offer.
+  const offer = (id: string) => offerOf(id) ?? id;
   return {
     ...content,
+    answers: content.answers.map(entry => entry.offeringId ? { ...entry, offeringId: offer(entry.offeringId) } : entry),
+    offeringQuestions: content.offeringQuestions.map(entry => ({ ...entry, offeringId: offer(entry.offeringId) })),
     async catalogue() {
       const services = await catalogue.list();
       return services.map(({ id, name, description, amountMinor, currency, schedulingEligible }) => ({
@@ -108,7 +113,7 @@ export function userContext(history: Pick<History, 'read'>, catalogue: Pick<Cata
       clientId: context.clientId,
       sessionId: session.sessionId, serviceName: names.get(session.serviceId) ?? session.serviceId,
       startsAt: session.startsAt, timeZone: session.timeZone, status: session.status,
-      programmeId: session.serviceId === 'self-discovery' ? session.purchaseId : undefined,
+      programmeId: programmeOf(session.serviceId) === 'self-discovery' ? session.purchaseId : undefined,
       nextSteps: [...new Set([
         ...(session.summary?.nextSteps ?? []), ...(session.sharedNextSteps ?? []), ...session.pendingNextSteps.map(step => step.nextStep)
       ])].slice(0, 20)

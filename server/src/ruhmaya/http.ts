@@ -34,7 +34,11 @@ export const handleError: ErrorRequestHandler = (error, _req, res, next) => {
   if (error instanceof z.ZodError) {
     const issues = error.issues.flatMap<{ path: string; code: string; message: string }>(issue => issue.code === 'unrecognized_keys'
       ? issue.keys.map(key => ({ path: [...issue.path, key].join('.'), code: issue.code, message: 'Unexpected field.' }))
-      : [{ path: issue.path.join('.'), code: issue.code, message: issue.message }]);
+      : [{
+        path: issue.path.join('.'),
+        code: issue.code === 'custom' && typeof issue.params?.code === 'string' ? issue.params.code : issue.code,
+        message: issue.message,
+      }]);
     res.status(400).json({ error: { code: 'VALIDATION', message: 'Check the submitted fields.', issues } });
     return;
   }

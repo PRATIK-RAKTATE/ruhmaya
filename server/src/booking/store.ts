@@ -1,13 +1,18 @@
-import type { ClientSession, Db, Filter } from 'mongodb';
+import type { Binary, ClientSession, Db, Filter } from 'mongodb';
 import type {
   Appointment, AppointmentView, BookingConfirmation, CalendarSyncState, ExternalCalendarEvent,
-  InstructorSchedule, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, Schedule,
+  InstructorSchedule, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, ReceiptContentType, Schedule,
 } from './contracts.js';
 
 type Collections = {
   purchases: Purchase;
   sessions: Appointment;
   payments: PaymentAttempt;
+  receipts: {
+    _id: string; purchaseId: string; attemptId: string; contentType: ReceiptContentType;
+    size: number; sha256: string; data?: Binary; createdAt: number; deleteAfter?: number; deletedAt?: number;
+  };
+  receiptUploads: { _id: string; purchaseId: string; createdAt: number; expiresAt: Date };
   paymentEvents: { _id: string; observation: PaymentObservation };
   changes: { _id: string; start?: number; result: AppointmentView };
   confirmations: BookingConfirmation;
@@ -23,7 +28,7 @@ export type Collection = keyof Collections;
 export type BookingQuery = Record<string, string | number | boolean | {
   $gt?: string | number; $gte?: string | number; $lt?: number; $lte?: number; $ne?: string; $in?: string[]; $exists?: boolean;
 }>;
-type FindOptions = { sort?: Record<string, 1 | -1>; limit?: number };
+type FindOptions = { sort?: Record<string, 1 | -1>; limit?: number; projection?: Record<string, 0> };
 
 export interface BookingData {
   get<K extends Collection>(name: K, id: string): Promise<Collections[K] | undefined>;
@@ -49,7 +54,7 @@ class MongoData implements BookingData {
 
   async find<K extends Collection>(name: K, query: BookingQuery = {}, options: FindOptions = {}) {
     const cursor = this.db.collection<Collections[K]>(collectionName(name))
-      .find(query as Filter<Collections[K]>, { session: this.session });
+      .find(query as Filter<Collections[K]>, { session: this.session, projection: options.projection });
     if (options.sort) cursor.sort(options.sort);
     if (options.limit) cursor.limit(options.limit);
     return await cursor.toArray() as Collections[K][];
@@ -73,7 +78,7 @@ class MongoData implements BookingData {
 /** Use the shared application database and its client. The caller owns connection shutdown. */
 export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
   const mutex = db.collection<{ _id: string; version: number }>('ruhmaya_booking_mutex');
-  const indexes: { name: Collection; keys: Record<string, 1>; unique?: boolean }[] = [
+  const indexes: { name: Collection; keys: Record<string, 1>; unique?: boolean; expireAfterSeconds?: number }[] = [
     { name: 'purchases', keys: { 'buyer.ownerId': 1, requestKey: 1 }, unique: true },
     { name: 'purchases', keys: { 'buyer.clientId': 1, _id: 1 } },
     { name: 'purchases', keys: { confirmAt: 1 } },
@@ -85,6 +90,13 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'confirmations', keys: { published: 1, occurredAt: 1 } },
     { name: 'payments', keys: { providerAttemptId: 1 } },
     { name: 'payments', keys: { purchaseId: 1 } },
+    { name: 'payments', keys: { method: 1, status: 1, 'receipt.uploadedAt': 1, _id: 1 } },
+    { name: 'payments', keys: { 'receipt.sha256': 1 } },
+    { name: 'receipts', keys: { purchaseId: 1 } },
+    { name: 'receipts', keys: { sha256: 1 } },
+    { name: 'receipts', keys: { deletedAt: 1, deleteAfter: 1 } },
+    { name: 'receiptUploads', keys: { purchaseId: 1, createdAt: 1 } },
+    { name: 'receiptUploads', keys: { expiresAt: 1 }, expireAfterSeconds: 0 },
     { name: 'email', keys: { status: 1, dueAt: 1 } },
     { name: 'email', keys: { 'source.type': 1, 'source.id': 1 } },
     { name: 'email', keys: { 'booking.sessionId': 1, status: 1 } },
@@ -93,8 +105,10 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'calendarEvents', keys: { sessionId: 1 } },
     { name: 'calendarEvents', keys: { instructorId: 1, status: 1, start: 1, end: 1 } },
   ];
-  await Promise.all(indexes.map(({ name, keys, unique }) =>
-    db.collection(collectionName(name)).createIndex(keys, { unique: unique ?? false })));
+  await Promise.all(indexes.map(({ name, keys, unique, expireAfterSeconds }) =>
+    db.collection(collectionName(name)).createIndex(keys, {
+      unique: unique ?? false, ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
+    })));
   await Promise.all((['schedule', 'instructorSchedules', 'calendarSync', 'changes', 'paymentEvents', 'emailEvents'] as const).map(async name => {
     try { await db.createCollection(collectionName(name)); }
     catch (error) { if (!(error && typeof error === 'object' && 'code' in error && error.code === 48)) throw error; }

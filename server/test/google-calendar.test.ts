@@ -7,11 +7,11 @@ import {
   createGoogleCalendar, createMongoBookingStore, day, loadCalendarConfig, minute,
 } from '../src/booking/index.js';
 import type {
-  BookingData, BookingDependencies, BookingQuery, BookingStore, Collection,
-  PaymentObservation, Service, Webhook,
+  BookingDependencies, PaymentObservation, Service, Webhook,
 } from '../src/booking/index.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
+import { memoryStore } from './fixtures/booking.js';
 
 const start = Date.parse('2027-01-04T05:00:00Z');
 const iso = (value: number) => new Date(value).toISOString();
@@ -22,67 +22,6 @@ const schedule = {
   horizonDays: 45,
   hours: Array.from({ length: 7 }, (_, weekday) => ({ weekday, startMinute: 9 * 60, endMinute: 17 * 60 })),
 };
-
-function memoryStore(): BookingStore {
-  let tables = new Map<string, Map<string, any>>();
-  function storage(state: typeof tables): BookingData {
-    function table(name: Collection) {
-      if (!state.has(name)) state.set(name, new Map());
-      return state.get(name)!;
-    }
-    function field(row: any, path: string) {
-      return path.split('.').reduce((item, part) => item?.[part], row);
-    }
-    function matches(row: any, query: BookingQuery) {
-      return Object.entries(query).every(([key, condition]) => {
-        const value = field(row, key);
-        if (typeof condition !== 'object') return value === condition;
-        return (condition.$exists === undefined || (value !== undefined) === condition.$exists) &&
-          (condition.$gt === undefined || value > condition.$gt) &&
-          (condition.$gte === undefined || value >= condition.$gte) &&
-          (condition.$lt === undefined || value < condition.$lt) &&
-          (condition.$lte === undefined || value <= condition.$lte) &&
-          (condition.$ne === undefined || value !== condition.$ne) &&
-          (condition.$in === undefined || condition.$in.includes(value));
-      });
-    }
-    return {
-      async get(name, id) { return structuredClone(table(name).get(id)); },
-      async find(name, query = {}, options = {}) {
-        const items = [...table(name).values()].filter(row => matches(row, query));
-        items.sort((first, second) => {
-          for (const [key, direction] of Object.entries(options.sort ?? {})) {
-            const a = field(first, key);
-            const b = field(second, key);
-            if (a !== b) return a < b ? -direction : direction;
-          }
-          return 0;
-        });
-        return structuredClone(items.slice(0, options.limit ?? items.length));
-      },
-      async put(name, row) { table(name).set(row._id, structuredClone(row)); },
-      async remove(name, id) { table(name).delete(id); },
-    };
-  }
-  let locked = Promise.resolve();
-  return {
-    get: (name, id) => storage(tables).get(name, id),
-    find: (name, query, options) => storage(tables).find(name, query, options),
-    put: (name, row) => storage(tables).put(name, row),
-    remove: (name, id) => storage(tables).remove!(name, id),
-    snapshot: run => run(storage(structuredClone(tables))),
-    transaction(run) {
-      const next = locked.then(async () => {
-        const snapshot = structuredClone(tables);
-        const result = await run(storage(snapshot));
-        tables = snapshot;
-        return result;
-      });
-      locked = next.then(() => {}, () => {});
-      return next;
-    },
-  };
-}
 
 test('Calendar OAuth config validates credentials, calendar ID, and separate client boundary', () => {
   assert.equal(loadCalendarConfig({}), undefined);
@@ -595,7 +534,6 @@ test('Full integration: Google Calendar Meet link flows into Meet presence and R
       store,
       now: () => clock,
       worker: { pollMs: 25 },
-      online: () => true,
       clientEmail: async () => 'client@example.com',
       policy: {
         flow: 'pay_before_confirmation_without_hold',
@@ -649,16 +587,11 @@ test('Full integration: Google Calendar Meet link flows into Meet presence and R
   await app.services.access.assign({ kind: 'staff', id: 'owner', role: 'owner' }, clientId, 'inst-1');
   assert.equal((await call('/api/owner/booking/schedule', 'PUT', schedule, owner)).status, 200);
 
-  // Set service clarity without intake requirement via catalogue? Catalogue clarity requires intake.
-  // Submit intake cleanly via public intake API? No policy set, so create intake?Wait: RUHMAYA_SUBMISSION_POLICY isn't set,
-  // let's check: clarity requires intake in catalogue.ts! Wait — let's verify!
-  // Let's submit an intake or test with RUHMAYA_SUBMISSION_POLICY? Wait, createRuhmayaApp accepts RUHMAYA_SUBMISSION_POLICY!
-  // Let's check what happens if we call /api/client/booking/purchases without intake -> 422 accepted_intake_required!
-  const unaccepted = await call('/api/client/booking/purchases', 'POST', {
+  const draft = await call('/api/client/booking/purchases', 'POST', {
     requestKey: 'req-1', serviceId: 'clarity', starts: [iso(start)],
   }, clientHeader);
-  assert.equal(unaccepted.status, 422);
-  assert.equal((await unaccepted.json()).error.code, 'accepted_intake_required');
+  assert.equal(draft.status, 201);
+  assert.equal((await draft.json()).onboardingFormPending, true);
   // And /api/owner/booking/calendar/sync works directly with the auto-configured RUHMAYA_CALENDAR_*!
   const syncRes = await call('/api/owner/booking/calendar/sync', 'POST', {}, owner);
   assert.equal(syncRes.status, 200);
@@ -787,7 +720,6 @@ test('Full recording pipeline links generated Google Calendar Meet link with Mee
         store,
         now: () => clock,
         worker: { pollMs: 15 },
-        online: () => true,
         isInstructor: id => id === 'inst-1',
         calendar: googleCalendar,
         clientEmail: async () => 'client@example.com',

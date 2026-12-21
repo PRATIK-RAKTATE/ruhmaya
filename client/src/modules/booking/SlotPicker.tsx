@@ -55,9 +55,10 @@ export function SlotPicker({ request, availabilityPath, initialDay, selected, se
   const first = range ?? today;
   const date = activeDate ?? first;
   const slots = read.data?.slots.filter(slot => dateKey(slot.start, read.data!.zone) === date) ?? [];
-  const dateDisplay = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+  const dateDisplay = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+  const weekday = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short' });
   const time = zone && new Intl.DateTimeFormat('en-IN', {
-    timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset',
+    timeZone: zone, hour: 'numeric', minute: '2-digit',
   });
   const dates = Array.from({ length: 7 }, (_, i) => addDays(first, i));
   function goTo(next: string) {
@@ -86,7 +87,8 @@ export function SlotPicker({ request, availabilityPath, initialDay, selected, se
     <div className="booking-days" role="group" aria-label="Appointment dates">
       {dates.map(day => <Action tone="secondary" key={day} type="button" disabled={disabled || day < today || day > addDays(today, 180)}
         aria-pressed={day === date} onClick={() => { setActiveDate(day); setDateInput(undefined); }}>
-        {dateDisplay.format(new Date(day + 'T00:00:00Z'))}
+        <span>{weekday.format(new Date(day))}</span>
+        <strong>{dateDisplay.format(new Date(day))}</strong>
       </Action>)}
     </div>
     <div className="booking-times">
