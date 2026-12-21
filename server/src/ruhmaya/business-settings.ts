@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Binary } from 'mongodb';
 import { z } from 'zod';
+import { logger } from '../brainer/observe.js';
 import { BookingError } from '../booking/contracts.js';
 import { detectType } from '../booking/receipts.js';
+import { isMissing, sweepOrphans } from '../storage/bucket.js';
+import type { FileStore } from '../storage/bucket.js';
 import type { Access, Principal } from './access.js';
 import { missing, Problem, text } from './http.js';
 import type { RecordBase, Records } from './records.js';
@@ -18,10 +20,11 @@ export type BusinessSettings = {
   revision: number;
 };
 
-type SettingsRecord = RecordBase & BusinessSettings & {
-  qrContentType?: 'image/png' | 'image/jpeg';
-  qrData?: Uint8Array | Binary;
-};
+type QrType = 'image/png' | 'image/jpeg';
+type SettingsRecord = RecordBase & BusinessSettings & { qrContentType?: QrType };
+const qrFolder = 'payments/upi-qr/';
+const qrKey = (fileId: string, type: QrType) => qrFolder + fileId + (type === 'image/png' ? '.png' : '.jpg');
+const storageUnavailable = () => new Problem(503, 'file_storage_unavailable', 'File storage is not configured.');
 
 const edit = z.strictObject({
   revision: z.number().int().nonnegative(),
@@ -38,7 +41,8 @@ function view({ revision, upiId, payeeName, qrFileId, inPersonAddress }: Busines
 export class BusinessSettingsStore {
   private readonly settings;
 
-  constructor(records: Records, private readonly access: Access) {
+  /** `files` is the payments/ folder of the shared bucket. */
+  constructor(records: Records, private readonly access: Access, private readonly files?: FileStore) {
     this.settings = records.table<SettingsRecord>('settings');
   }
 
@@ -81,14 +85,31 @@ export class BusinessSettingsStore {
     if (qrContentType !== 'image/png' && qrContentType !== 'image/jpeg') {
       throw new Problem(422, 'qr_type_not_allowed', 'Upload a PNG or JPEG image.');
     }
+    const files = this.files;
+    if (!files) throw storageUnavailable();
     const qrFileId = randomUUID();
-    for (;;) {
-      const { revision } = await this.businessSettings();
-      const updated = await this.settings.update(key, {
-        qrFileId, qrData: bytes, qrContentType, revision: revision + 1,
-      }, { revision });
-      if (updated) return this.staffView(updated);
+    const objectKey = qrKey(qrFileId, qrContentType);
+    // Store the file before the record so that settings never point at a missing image.
+    await files.upload({ key: objectKey, body: bytes, contentType: qrContentType, ifAbsent: true, cacheControl: 'public, max-age=300' });
+    let previous: SettingsRecord, updated: SettingsRecord | null;
+    try {
+      do {
+        const current = await this.settings.get(key);
+        if (!current) throw missing();
+        previous = current;
+        updated = await this.settings.update(key, { qrFileId, qrContentType, revision: current.revision + 1 }, { revision: current.revision });
+      } while (!updated);
+    } catch (error) {
+      const current = await this.settings.get(key).catch(() => undefined);
+      if (current !== undefined && current?.qrFileId !== qrFileId) await files.delete({ key: objectKey }).catch(() => {});
+      throw error;
     }
+    if (previous.qrFileId && previous.qrContentType) {
+      // The daily sweep removes the old image if this delete fails.
+      await files.delete({ key: qrKey(previous.qrFileId, previous.qrContentType) })
+        .catch(() => logger.warn({ event: 'payment_qr_delete_failed' }));
+    }
+    return this.staffView(updated);
   }
 
   private qrType(bytes: Uint8Array) {
@@ -101,11 +122,22 @@ export class BusinessSettingsStore {
 
   async readQr() {
     const record = await this.settings.get(key);
-    if (!record?.qrFileId || !record.qrData || !record.qrContentType) throw missing();
-    return {
-      bytes: Buffer.from(record.qrData instanceof Binary ? record.qrData.value() : record.qrData),
-      contentType: record.qrContentType,
-    };
+    if (!record?.qrFileId || !record.qrContentType || !this.files) throw missing();
+    try {
+      const { body, size } = await this.files.get({ key: qrKey(record.qrFileId, record.qrContentType) });
+      return { body, size, contentType: record.qrContentType };
+    } catch (error) {
+      if (isMissing(error)) throw missing();
+      throw error;
+    }
+  }
+
+  /** Deletes QR images that the settings no longer reference. */
+  async sweepQr() {
+    if (!this.files) return 0;
+    const record = await this.settings.get(key);
+    const current = record?.qrFileId && record.qrContentType ? qrKey(record.qrFileId, record.qrContentType) : undefined;
+    return sweepOrphans(this.files, qrFolder, async objectKey => objectKey === current);
   }
 
   private staffView(settings: BusinessSettings) {

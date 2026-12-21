@@ -456,11 +456,11 @@ async function exerciseTransactions(repository: Repository) {
   assert((await repository.find('versions')).length >= 4);
 }
 
-test('prefixes all MongoDB collections with brainer_ and R2 folders with r2store_', () => {
+test('prefixes all MongoDB collections with brainer_ and keeps files in the brainer/ folder', () => {
   assert.equal(collectionName('models'), 'brainer_models');
   assert.equal(collectionName('requests'), 'brainer_requests');
-  assert.equal(payloadPrefix, 'r2store_payload/v1/');
-  assert.equal(promptPrefix, 'r2store_prompt/v1/');
+  assert.equal(payloadPrefix, 'brainer/payloads/');
+  assert.equal(promptPrefix, 'brainer/prompts/');
 });
 
 test('reserves budgets and versions atomically in the in-memory adapter', async () => exerciseTransactions(new MemoryRepository()));

@@ -1,4 +1,6 @@
 import type { Request, Router } from 'express';
+import { pipeline } from 'node:stream/promises';
+import { isMissing } from '../storage/bucket.js';
 import { RecordingTickets } from './eligibility.js';
 import type { Snapshot } from './eligibility.js';
 import type { RecordingStorage } from './storage.js';
@@ -65,23 +67,36 @@ export function mountRecordingRoutes(router: Router, path: string, storage: Reco
           row.clientId !== ctx.scope.clientId || row.assignmentId !== ctx.scope.assignmentId || row.instructorId !== ctx.scope.instructorId))) throw missing();
       return row;
     }
-    let row = await authorizedFile();
+    const row = await authorizedFile();
     if (req.query.status === '1') {
-      res.json({ mimeType: row.mimeType, conversionStatus: row.conversionStatus ?? null });
+      // A running conversion is still pending to the browser, which keeps polling until it completes or fails.
+      res.json({ mimeType: row.mimeType, conversionStatus: row.conversionStatus === 'converting' ? 'pending' : row.conversionStatus ?? null });
       return;
     }
-    const send = async () => {
-      if (req.query.download === '1') res.attachment(row.relativePath);
-      res.set('X-Content-Type-Options', 'nosniff').type(row.mimeType);
-      await new Promise<void>((ok, fail) => res.sendFile(row.relativePath, { root: storage!.config.dir }, error => error ? fail(error) : ok()));
-    };
-    try { await send(); }
-    catch (error) {
-      // The worker can promote the file after metadata lookup and before sendFile opens it.
-      if (res.headersSent || (error as NodeJS.ErrnoException).code !== 'ENOENT' || !row.conversionStatus || row.mimeType !== 'video/webm') throw error;
-      row = await authorizedFile();
-      if (row.mimeType !== 'video/mp4') throw error;
-      await send();
+    // Pass a single byte range through so that the browser can seek. Other range forms get the whole file.
+    const ranges = req.range(row.size, { combine: true });
+    if (ranges === -1) {
+      res.status(416).set('Content-Range', 'bytes */' + row.size).end();
+      return;
     }
+    const range = Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1 ? ranges[0] : undefined;
+    const aborted = new AbortController();
+    res.once('close', () => aborted.abort());
+    let file;
+    try { file = await storage!.open(row, range, aborted.signal); }
+    catch (error) {
+      // The worker can promote the file to MP4 after the metadata lookup.
+      if (!isMissing(error) || !row.conversionStatus || row.mimeType !== 'video/webm') throw error;
+      const current = await authorizedFile();
+      if (current.mimeType !== 'video/mp4') throw missing();
+      res.redirect(307, req.originalUrl);
+      return;
+    }
+    if (req.query.download === '1') res.attachment(row.sessionId + '_' + row._id + (row.mimeType === 'video/mp4' ? '.mp4' : '.webm'));
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' }).type(row.mimeType);
+    if (range) res.status(206).set('Content-Range', 'bytes ' + range.start + '-' + range.end + '/' + row.size);
+    res.set('Content-Length', String(range ? range.end - range.start + 1 : row.size));
+    // A viewer that closes the player ends the stream early. That is not a server error.
+    await pipeline(file.body, res).catch(error => { if (!aborted.signal.aborted) throw error; });
   });
 }

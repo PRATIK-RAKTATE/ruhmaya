@@ -12,6 +12,7 @@ import type {
 import type { BookingData, BookingStore } from './store.js';
 import { Email, visitorDelivery } from './email.js';
 import { flag, getPurchase, paymentReference, readPaymentSettings } from './payments.js';
+import { sweepReceiptFiles } from './receipts.js';
 
 export const staffStatuses = ['to_verify', 'awaiting_payment', 'confirmed', 'needs_resolution', 'closed', 'all'] as const;
 type StaffStatus = typeof staffStatuses[number];
@@ -80,6 +81,7 @@ async function recordChange(data: BookingData, session: Appointment, id?: string
 
 export class Booking<P> {
   private readonly now: () => number;
+  private nextReceiptSweep = 0;
   constructor(
     private readonly store: BookingStore,
     private readonly deps: BookingDependencies<P>,
@@ -595,15 +597,28 @@ export class Booking<P> {
   private async purgeReceipts() {
     const now = this.now();
     const due = { deleteAfter: { $lte: now }, deletedAt: { $exists: false } };
-    const projection = { data: 0 } as const;
-    if (!(await this.store.find('receipts', due, { projection, limit: 1 })).length) return;
-    await this.store.transaction(async data => {
-      const files = await data.find('receipts', due, { projection, sort: { deleteAfter: 1 }, limit: 50 });
-      for (const file of files) {
-        delete file.data;
-        await data.put('receipts', { ...file, deletedAt: now });
-      }
-    });
+    const files = await this.store.find('receipts', due, { sort: { deleteAfter: 1 }, limit: 50 });
+    const removed: string[] = [];
+    // Delete each file before marking its record, so that a failure is retried on the next run.
+    for (const file of files) {
+      try {
+        await this.deps.files?.delete({ key: file.key });
+        removed.push(file._id);
+      } catch {}
+    }
+    if (removed.length) {
+      await this.store.transaction(async data => {
+        for (const id of removed) {
+          const file = await data.get('receipts', id);
+          if (file && file.deletedAt === undefined) await data.put('receipts', { ...file, deletedAt: now });
+        }
+      });
+    }
+    if (files.length && removed.length < files.length) throw new Error('receipt_file_delete_failed');
+    if (this.deps.files && now >= this.nextReceiptSweep) {
+      this.nextReceiptSweep = now + day;
+      await sweepReceiptFiles(this.deps.files, this.store);
+    }
   }
 
   private async confirm(purchase: Purchase, override?: number[]) {

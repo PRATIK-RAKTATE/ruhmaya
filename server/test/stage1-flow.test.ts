@@ -6,6 +6,7 @@ import type { TestContext } from 'node:test';
 import { createMongoBookingStore, day, minute } from '../src/booking/index.js';
 import type { CalendarInput, Draft } from '../src/booking/index.js';
 import { logger } from '../src/brainer/observe.js';
+import { memoryBucket } from '../src/storage/bucket.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
 import { iso, memoryStore } from './fixtures/booking.js';
@@ -51,6 +52,7 @@ async function fixture(t: TestContext, uri?: string) {
   const events = new Map<string, CalendarInput>();
   const mail: (Draft & { id: string })[] = [];
   const host = await createRuhmayaApp({
+    files: memoryBucket(),
     env: {
       BRAINER_MODE: uri ? 'production' : 'memory',
       MONGODB_URI: uri,

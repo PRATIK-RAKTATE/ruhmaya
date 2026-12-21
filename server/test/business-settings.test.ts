@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBooking, minute } from '../src/booking/index.js';
+import { MemoryFiles } from '../src/storage/bucket.js';
 import { start } from './fixtures/booking.js';
 import { jpeg, openBookingApp, png, publicSettings, staffSettings } from './fixtures/owner-review.js';
 
@@ -43,6 +44,12 @@ test('QR accepts PNG and JPEG and rejects a PDF and a 3 MB file', async t => {
   assert.equal((await upload(Buffer.from('%PDF-fixture'), 'image/png')).status, 422);
   assert.equal((await upload(Buffer.alloc(3 * 1024 * 1024), 'image/png')).status, 413);
   assert.deepEqual(Buffer.from(await (await f.request(publicSettings + '/qr')).arrayBuffer()), jpeg);
+  // Replacing the QR leaves one image in the bucket and none in the settings record.
+  const qrFiles = [...(f.bucket.payments as MemoryFiles).objects.keys()].filter(key => key.startsWith('payments/upi-qr/'));
+  assert.equal(qrFiles.length, 1);
+  assert.match(qrFiles[0], /^payments\/upi-qr\/[a-f0-9-]{36}\.jpg$/);
+  const settings = await f.app.services.db?.collection('ruhmaya_settings').findOne({ _id: 'business' as never });
+  if (settings) assert.equal('qrData' in settings, false);
 });
 
 async function concurrentSettings(t: Parameters<typeof openBookingApp>[0], mongoUri?: string) {

@@ -12,8 +12,8 @@ import type { CapturePhase } from './repository.js';
 
 const zip = promisify(gzip);
 const unzip = promisify(gunzip);
-export const payloadPrefix = 'r2store_payload/v1/';
-export const promptPrefix = 'r2store_prompt/v1/';
+export const payloadPrefix = 'brainer/payloads/';
+export const promptPrefix = 'brainer/prompts/';
 export const maxCaptureBytes = 4 * 1024 * 1024;
 const maxEnvelopeBytes = maxCaptureBytes * 2;
 export type Binding = { requestKey: string; phase: CapturePhase | 'template' };

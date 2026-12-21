@@ -1,4 +1,5 @@
 import express from 'express';
+import { pipeline } from 'node:stream/promises';
 import type { ErrorRequestHandler, Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '../brainer/observe.js';
@@ -142,7 +143,9 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
       'Cache-Control': 'private, no-store',
       'Content-Security-Policy': 'sandbox',
       'X-Frame-Options': 'SAMEORIGIN',
-    }).send(receipt.bytes);
+      'Content-Length': String(receipt.size),
+    });
+    await pipeline(receipt.body, res);
   });
   staff.post('/purchases/:purchaseId/attempts/:attemptId/review', async (req, res) => {
     const { decision, reason } = reviewReceipt.parse(req.body);

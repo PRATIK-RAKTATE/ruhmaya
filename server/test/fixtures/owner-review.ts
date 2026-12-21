@@ -5,6 +5,7 @@ import type { TestContext } from 'node:test';
 import { MongoClient } from 'mongodb';
 import { createRuhmayaApp } from '../../src/ruhmaya/app.js';
 import { hashStaffPassword } from '../../src/ruhmaya/staff.js';
+import { memoryBucket } from '../../src/storage/bucket.js';
 import { memoryStore, schedule, setup } from './booking.js';
 
 export const png = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -21,7 +22,9 @@ export async function openBookingApp(t: TestContext, mongoUri?: string) {
   const password = 'test password for the owner review fixture';
   const passwordHash = await hashStaffPassword(password);
   const database = 'ruhmaya_owner_review_' + randomUUID().replaceAll('-', '');
+  const bucket = memoryBucket();
   const app = await createRuhmayaApp({
+    files: bucket,
     env: {
       BRAINER_MODE: mongoUri ? 'production' : 'memory', MONGODB_URI: mongoUri, MONGODB_DATABASE: database,
       RUHMAYA_ORIGIN: 'https://ruhmaya.example', RUHMAYA_OWNER_EMAIL: 'owner@example.com',
@@ -87,6 +90,7 @@ export async function openBookingApp(t: TestContext, mongoUri?: string) {
     assert.equal((await blob(staffSettings + '/qr', 'PUT', png, 'image/png', owner)).status, 200);
   }
   return {
+    bucket,
     owner, request, blob, signIn, configurePayments, app, ...fixture,
     client: { 'x-test-client': clientId }, other: { 'x-test-client': otherId },
   };

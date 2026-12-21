@@ -12,6 +12,7 @@
     "test": "node scripts/check-storage-imports.js && node --import ./register-tsx.mjs --test test/*.test.ts test/r2store/*.test.js",
     "test:integration": "node --env-file-if-exists=../.env --test test/r2store/r2.integration.js",
     "start": "cd .. && node --env-file-if-exists=.env server/dist/index.js",
+    "start:production": "cd .. && node --env-file=server/production.env server/dist/index.js",
     "dev": "cd .. && node --env-file-if-exists=.env --import ./server/register-tsx.mjs server/src/index.ts"
   },
   "dependencies": {

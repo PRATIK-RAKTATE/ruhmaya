@@ -6,12 +6,12 @@ Use Node.js 22.12 or newer and run these commands from the repository root. The 
 
 ```bash
 npm ci
-test -e .env || cp .env.example .env
+test -e .env || echo BRAINER_MODE=memory > .env
 npm run build
 npm start
 ```
 
-Open `http://127.0.0.1:3000/`. Readiness is at `/healthz`. The example sets `BRAINER_MODE=memory`, which uses simulated models and resets application data at restart. For frontend development, run `npm run dev` and `npm run dev:client` in separate terminals and open the URL Vite prints.
+Open `http://127.0.0.1:3000/`. Readiness is at `/healthz`. `BRAINER_MODE=memory` uses simulated models and resets application data at restart. For production, `npm run start:production` loads the non-secret settings from `server/production.env`; set the secrets listed in `.env.example` in the host's variables. Don't copy either file for local development. For frontend development, run `npm run dev` and `npm run dev:client` in separate terminals and open the URL Vite prints.
 
 To test persistence, set `BRAINER_MODE=production`, `RUHMAYA_ORIGIN`, `MONGODB_URI`, and, if the database is unnamed in the URI, `MONGODB_DATABASE`. Use a disposable MongoDB replica set for local verification. For a deployment, set `RUHMAYA_ORIGIN` to the external HTTPS origin and use a MongoDB replica set or sharded cluster.
 
@@ -161,14 +161,13 @@ Keep the existing Meet, account and consent configuration. Set `RUHMAYA_RECORDIN
 
 After a valid stop, keep the recorder open through upload. **Download WebM** saves the original browser capture. Once the server accepts the source, conversion continues independently of the tab. **View saved recording** opens the private file. When **MP4 saved to private recording storage** appears, **Download MP4** downloads the converted file. Playback, byte-range requests, conversion status and downloads use the same authenticated recording URL and assignment checks. The sealed upload ticket lasts one hour in the running process. **Retry upload** resends an interrupted upload.
 
-The service first validates and durably saves the WebM. One background encoder per private directory produces H.264 (CRF 22, veryfast, yuv420p) and AAC (128 kbit/s) with the MP4 index at the front for streaming. It preserves resolution and variable frame timing, padding odd dimensions by one pixel. The H.264 peak bitrate targets 1.6 times the measured source video bitrate, bounded between 384 kbit/s and 4 Mbit/s. Conversion runs at reduced scheduling priority and uses two video threads, one audio thread, a 2 GiB address-space ceiling and a wall-clock deadline of up to two hours. Disk limits cover both files during conversion. FFprobe checks the video and audio packets, codecs, geometry, duration and track lengths before the server publishes the MP4 and records its SHA-256, byte count and media metadata. The source is removed after the MongoDB update. A conversion failure leaves the accepted WebM available through the same private URL. The maintenance sweep retries after ten minutes and resumes pending work after restart. Existing archived WebMs retain their format and playback URLs.
+The service first validates and durably saves the WebM. One background encoder per recording, claimed through a lease in MongoDB, produces H.264 (CRF 22, veryfast, yuv420p) and AAC (128 kbit/s) with the MP4 index at the front for streaming. It preserves resolution and variable frame timing, padding odd dimensions by one pixel. The H.264 peak bitrate targets 1.6 times the measured source video bitrate, bounded between 384 kbit/s and 4 Mbit/s. Conversion runs at reduced scheduling priority and uses two video threads, one audio thread, a 2 GiB address-space ceiling and a wall-clock deadline of up to two hours. Scratch-space limits cover both files during conversion. FFprobe checks the video and audio packets, codecs, geometry, duration and track lengths before the server publishes the MP4 and records its SHA-256, byte count and media metadata. The source is removed after the MongoDB update. A conversion failure leaves the accepted WebM available through the same private URL. The maintenance sweep retries after ten minutes and resumes pending work after restart. Existing archived WebMs retain their format and playback URLs.
 
 | Setting | Default or purpose |
 | --- | --- |
-| `RUHMAYA_RECORDING_DIR` | `~/.local/share/ruhmaya/recordings` for the server user. Choose an absolute, service-owned private directory outside the workspace and static roots. |
 | `RUHMAYA_RECORDING_MONGODB_URI`, `RUHMAYA_RECORDING_MONGODB_DATABASE` | Explicit opt-in URI and optional dedicated database name. |
 | `RUHMAYA_RECORDING_MAX_SECONDS`, `RUHMAYA_RECORDING_MAX_BYTES` | 7,200 seconds and 536,870,912 bytes per take. |
-| `RUHMAYA_RECORDING_TOTAL_BYTES`, `RUHMAYA_RECORDING_FREE_BYTES` | 10 GiB directory budget and 256 MiB required free-disk reserve. |
+| `RUHMAYA_RECORDING_TOTAL_BYTES`, `RUHMAYA_RECORDING_FREE_BYTES` | 10 GiB total for stored recordings, counted from their MongoDB records, and 256 MiB free scratch space required before an upload or conversion. |
 | `RUHMAYA_RECORDING_RETENTION_DAYS` | Unset keeps valid recordings indefinitely. Positive approved days stamp new files only. Clearing the setting suspends expiration sweeps. Startup and one-minute sweeps reconcile eligible deletions and abandoned partials. |
 | `RUHMAYA_RECORDING_FFMPEG` | Path to the backend FFmpeg executable, default `ffmpeg` on the service PATH. Use FFmpeg 6+ with libx264 and AAC, and Linux `prlimit` from util-linux. |
 | `RUHMAYA_RECORDING_FFPROBE` | Optional managed FFprobe executable. A platform-specific binary is included. The server scans WebM packets and hashes the incoming file. |
@@ -177,11 +176,42 @@ The service first validates and durably saves the WebM. One background encoder p
 
 At the default 564,000 combined bits/s, 45 minutes corresponds to 190.35 decimal MB before container overhead. The Chromium suite prints measured packet rates, actual bytes, and 45-minute projections for a local-motion scene and a full-screen motion stress case. A browser encoder can exceed its requested bitrate. A hard browser file-size or spool failure discards the incomplete take.
 
-The server uses Linux `flock` and a local filesystem supporting directory locks, fsync and hard links. It permits one writer per directory. MP4 names are `<session-uuid>_<recording-uuid>.mp4`. The directory is mode 0700, files are 0600. A private publishing journal in MongoDB allows recovery between a validated upload and atomic publication. A total-space or reserve failure leaves existing recordings in place. Use one matched database and directory per environment and back them up together.
+Recordings are stored in the `recordings/` folder of the shared bucket as `recordings/<session-uuid>/<recording-uuid>.webm` or `.mp4`. Uploads and conversions use the server's temporary folder only as scratch space, so nothing on local disk needs to survive a restart. A sealed WebM is uploaded to the bucket before its record is marked stored. The converter downloads it, uploads the MP4, switches the record, then deletes the WebM. A restart mid-conversion retries from the WebM in the bucket. Playback streams through the server with the same access checks and passes `Range` requests through, answering `206 Partial Content`. A total-space or reserve failure leaves existing recordings in place. Use one matched recording database and bucket per environment.
 
 Chromium retains at most 256 KiB of initial chunks and an 8 MiB application write queue before stopping on backpressure. Larger files use origin-private storage and a disk-backed File for upload and manual download. Browser internals, encoded buffers and temporary swap files consume additional resources. Interrupted uploads retry from byte zero. Discarded takes never start an upload. Origin-private files left by a closed or crashed tab are swept on the next recorder visit. The server verifies a fresh eligibility ticket and observes withdrawal markers, roster failures, conference changes and lease expiry before it authorizes an upload. Sampling cannot detect every intervening roster change. A browser tab capture cannot attest the identity of the shared tab or the origin of uploaded bytes.
 
 For the browser suite, install Playwright Chromium with `npx playwright install chromium --only-shell`. Put an FFmpeg executable with the required encoders on PATH. Install a local `mongod` on PATH or set `RUHMAYA_TEST_MONGOD` to its executable. Run `npm run test:meet-recorder:e2e -w client`. The suite starts a disposable database and loopback application servers, exercises Chromium recording and decoding, inspects disk files and metadata, and removes its fixtures.
+
+## File storage
+
+Every application file is stored in one private Cloudflare R2 bucket. MongoDB keeps only a small record for each file: its key, size, type, checksum, owner and status. Set the four secrets `R2_ACCOUNT_ID` (or `R2_ENDPOINT`), `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the host's variables.
+
+| Folder | Contents |
+| --- | --- |
+| `brainer/payloads/`, `brainer/prompts/` | Brainer request and response copies and prompt templates, encrypted with `BRAINER_PAYLOAD_SECRET` |
+| `payments/upi-qr/` | The current UPI payment QR image |
+| `payments/receipts/<purchase-uuid>/` | Client payment receipts, deleted 180 days after review |
+| `recordings/<session-uuid>/` | Session recordings |
+
+Keys contain only server-generated UUIDs. Each feature can reach only its own folder. Every file is uploaded before its record is saved, and deleted before its record is marked deleted. A daily sweep removes files older than a day that no record references.
+
+| Situation | Startup behaviour |
+| --- | --- |
+| No bucket, booking off | Starts. Brainer copies are skipped and recordings are off. |
+| No bucket, booking on, production | Refuses to start with "Set R2_BUCKET for payment files". |
+| Only some of the variables set | Refuses to start. |
+| Bucket set | `/healthz` also checks that the bucket can be reached. |
+
+Memory mode (`BRAINER_MODE=memory`) uses an in-memory bucket that resets at restart.
+
+To set up the bucket in Cloudflare:
+
+1. Create one bucket, for example `ruhmaya-files`. Leave public access and the `r2.dev` URL off.
+2. Create an R2 API token with **Object Read & Write**, limited to this bucket only.
+3. Add a lifecycle rule that aborts incomplete multipart uploads after 1 day. Don't add expiration rules for the `brainer/` folder.
+4. Don't add a CORS rule. Browsers never talk to the bucket directly; every file passes through the server's access checks.
+
+No Railway volume is needed. FFmpeg for recording conversion is installed through `railpack.json`.
 
 ## Verification and release
 

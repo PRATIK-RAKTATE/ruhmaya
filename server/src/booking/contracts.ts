@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
+import type { FileStore } from '../storage/bucket.js';
 
 export class BookingError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) {
@@ -347,6 +348,8 @@ export type BookingDependencies<P> = {
   gateway?: Gateway;
   demoManualPayment?: boolean;
   paymentSettings?: () => Promise<{ upiId?: string; payeeName?: string; qrFileId?: string; inPersonAddress?: string }>;
+  /** The payments/ folder of the shared file bucket. Receipts are stored there. */
+  files?: FileStore;
   staffActorId?(principal: P): string | undefined;
   mail?: MailProvider;
   publishConfirmations?: boolean;

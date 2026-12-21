@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import express from 'express';
 import { createBrainerManagement } from '../src/brainer/embed.js';
 import { createBrainer } from '../src/brainer/index.js';
-import { createBrainerObjectStore } from '../src/brainer/object-store.js';
+import { payloadPrefix, promptPrefix } from '../src/brainer/payload.js';
+import { openBucket } from '../src/storage/bucket.js';
 
 test('mounts management under a host route and shares its inference runtime with the host', async t => {
   const management = await createBrainerManagement({ env: { BRAINER_MODE: 'memory' } });
@@ -79,26 +80,12 @@ test('requires the application MongoDB URI when the application database is set'
   }), /Set MONGODB_URI/);
 });
 
-test('namespaced R2 settings keep unrelated host credentials out of Brainer', async () => {
-  await assert.rejects(createBrainer({
-    BRAINER_R2_BUCKET: 'brainer', CLOUDFLARE_ACCOUNT_ID: 'host-account', R2_ACCESS_KEY_ID: 'host-key', R2_SECRET_ACCESS_KEY: 'host-secret'
-  }), /Set all four R2 settings together/);
-});
-
-test('Brainer uses its r2store domain alongside an independent files domain', () => {
-  const env = {
-    R2_ACCOUNT_ID: 'a'.repeat(32),
-    R2_BUCKET: 'host-files',
-    R2_ACCESS_KEY_ID: 'host-key',
-    R2_SECRET_ACCESS_KEY: 'host-secret'
-  };
-  assert.equal(createBrainerObjectStore(env), undefined);
-  assert.throws(() => createBrainerObjectStore({ ...env, R2_BRAINER_BUCKET: 'brainer' }), /R2_BRAINER_ACCESS_KEY_ID/);
-  const storage = createBrainerObjectStore({
-    ...env,
-    R2_BRAINER_BUCKET: 'brainer',
-    R2_BRAINER_ACCESS_KEY_ID: 'brainer-key',
-    R2_BRAINER_SECRET_ACCESS_KEY: 'brainer-secret'
-  });
-  assert.equal(typeof storage?.write, 'function');
+test('Brainer stores its copies in the brainer/ folder of the shared bucket', () => {
+  const env = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_BUCKET: 'ruhmaya-files', R2_ACCESS_KEY_ID: 'key', R2_SECRET_ACCESS_KEY: 'secret' };
+  assert.equal(openBucket({}), undefined);
+  assert.throws(() => openBucket({ R2_BUCKET: 'ruhmaya-files' }), /Set R2_ACCOUNT_ID or R2_ENDPOINT with R2_BUCKET/);
+  const bucket = openBucket(env);
+  assert.equal(typeof bucket?.brainer.upload, 'function');
+  assert.equal(payloadPrefix, 'brainer/payloads/');
+  assert.equal(promptPrefix, 'brainer/prompts/');
 });

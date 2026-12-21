@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createBooking, day, minute } from '../../src/booking/index.js';
+import { MemoryFiles } from '../../src/storage/bucket.js';
 import type {
   BookingData, BookingDependencies, BookingQuery, BookingStore, CalendarInput, CalendarResult, Collection,
   Draft, PaymentObservation, Service, Webhook,
@@ -94,7 +95,9 @@ export async function setup(store: BookingStore = memoryStore()) {
     clarity: { id: 'clarity', name: 'Clarity', ...quote, durationMinutes: 45, sessionCount: 1, requiresIntake: true, online: true },
     discovery: { id: 'discovery', name: 'Self Discovery', amountMinor: 399_900, currency: 'INR', durationMinutes: 60, sessionCount: 4, requiresIntake: true, online: true },
   };
+  const files = new MemoryFiles(['payments/']);
   const dependencies: BookingDependencies<Caller> = {
+    files,
     async catalogue(id) {
       const service = services[id];
       if (service) return { ...service, amountMinor: id === 'clarity' ? price : service.amountMinor };
@@ -177,7 +180,7 @@ export async function setup(store: BookingStore = memoryStore()) {
     };
   }
   return {
-    ...operations, dependencies, store, purchase, checkout, observation, events, syncCalls, sent, providerCheckouts, blocked,
+    ...operations, dependencies, store, files, purchase, checkout, observation, events, syncCalls, sent, providerCheckouts, blocked,
     setClock(value: number) { clock = value; },
     setPrice(value: number) { price = value; },
     breakAvailability(value: boolean) { unavailable = value; },
