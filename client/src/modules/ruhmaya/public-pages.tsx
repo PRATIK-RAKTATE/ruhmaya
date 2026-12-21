@@ -168,7 +168,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
   if (receipt) {
     const booking = paths.book(serviceId);
     return <div className="rm-stack">
-      <Notice tone="success"><strong>Intake received</strong><p>Reference {receipt.intakeId}</p></Notice>
+      <Notice tone="success"><strong>Client Onboarding Form received</strong><p>Reference {receipt.intakeId}</p></Notice>
       {closingCopy?.length ? <div className="rm-intake-closing">{closingCopy.map((line, idx) =>
         <p key={idx} className={idx === closingCopy.length - 1 ? 'rm-intake-brand-line' : undefined}>{line}</p>)}</div> : null}
       {onAccepted ? null : schedulingEligible && navigation.available(booking)
@@ -176,7 +176,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
         : <p className="rm-muted">Online booking is currently unavailable.</p>}
     </div>;
   }
-  if (form.loading) return <Notice>Loading intake form…</Notice>;
+  if (form.loading) return <Notice>Loading the Client Onboarding Form…</Notice>;
   if (!form.data) return <><RequestError error={form.error}/><div className="rm-actions">
     <Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action>
     <ActionLink href={paths.enquiry} tone="secondary">Send an enquiry</ActionLink>
@@ -392,16 +392,16 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
     {revision > 0 && <Notice>The form has been updated or reloaded. Review the questions and confirm consent again.</Notice>}
     <div className="rm-step-head" ref={stepHeading} tabIndex={-1}>
       <div className="rm-row">
-        <strong>{current.title ?? 'Intake'}</strong>
+        <strong>{current.title ?? 'Client Onboarding Form'}</strong>
         <span>Step {step + 1} of {pages.length + 1}</span>
       </div>
-      <progress aria-label="Intake progress" value={step + 1} max={pages.length + 1}/>
+      <progress aria-label="Form progress" value={step + 1} max={pages.length + 1}/>
       {step === 0 && current.subtitle && <p className="rm-muted">{current.subtitle}</p>}
     </div>
-    {step === 0 && current.welcome && <details className="rm-intake-welcome">
-      <summary>{current.welcome.heading}</summary>
+    {step === 0 && current.welcome && <section className="rm-intake-welcome" aria-label={current.welcome.heading}>
+      <h3>{current.welcome.heading}</h3>
       <p>{current.welcome.body}</p>
-    </details>}
+    </section>}
     {toast && <IntakeToast key={step + ':' + validate + ':' + toast} message={toast}/>}
     {page ? <section key={step} className="rm-intake-section">
       {section && <div className="rm-intake-section-head">
@@ -431,7 +431,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
         goToStep(step - 1);
       }}>Back</Action>}
       <Action type="submit" disabled={action.pending}>
-        {page ? 'Continue' : action.pending ? 'Submitting…' : 'Submit intake'}
+        {page ? 'Continue' : action.pending ? 'Submitting…' : 'Submit form'}
       </Action>
     </div>
   </form>;

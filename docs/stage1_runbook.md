@@ -1,5 +1,13 @@
 # RUHMAYA Stage 1 staging runbook
 
+## Website-only release (first launch)
+
+The first release is the public website alone, on Cloudflare (`wrangler.jsonc`). Build it with `npm ci && npm run build:site`, which writes `dist/site`.
+
+- The site build keeps Home, About Me, Our Story, Why Ruhmaya, How We Work, FAQs, Contact and the Reflection Room. It leaves out booking, payments, enquiries, sign-in, the Client Onboarding Form and the Owner Area, and hides every link to them. The price rows on the home page stay visible but are not links. "Begin your journey" goes to Contact.
+- It makes no `/api` requests, so it needs no server, database or secrets. Its `sitemap.xml` omits `/services`.
+- To launch booking later, host the Node server and MongoDB (the rest of this runbook), serve the full build (`npm run build`), and point the domain at the server.
+
 ## Configure staging
 
 Use a staging HTTPS origin, a staging MongoDB replica set, the staging Google Calendar, and test inboxes. Store credentials in the deployment’s secret settings.

@@ -1,10 +1,11 @@
 import { sessionFlow } from '../../../../server/src/booking/session-flow.js';
 import type { ReactNode } from 'react';
-import { Link } from './navigation.js';
+import { Link, useNavigation } from './navigation.js';
 import { EnquiryForm } from './public-pages.js';
 import { NeuralWaves } from './NeuralWaves.js';
 import { about, contact, faq, home, howWeWork, ourStory, philosophy, whyRuhmaya } from './content/index.js';
 import { paths } from './routes.js';
+import founderPhoto from './assets/founder-snnehaa-johri.webp';
 import './brand.css';
 
 // Shared blocks for the brand pages (plan §2). Every visible string comes from ./content, word for word.
@@ -13,6 +14,13 @@ import './brand.css';
 const workingHours = 'Monday to Friday, 12 pm to 5 pm';
 
 type Tone = 'light' | 'dark';
+
+/** The founder's portrait, shared by About Me, Our Story and the home page. */
+export function FounderPortrait({ className }: { className?: string }) {
+  return <figure className={'rm-portrait' + (className ? ' ' + className : '')}>
+    <img src={founderPhoto} width={896} height={1200} loading="lazy" decoding="async" alt="Snnehaa Johri, founder of RUHMAYA"/>
+  </figure>;
+}
 
 /** Reference section pattern: white text sections, or black sections with the moving waves behind. */
 export function Section({ id, tone = 'light', labelledBy, label, className, children }: {
@@ -75,8 +83,14 @@ export function FaqList({ items }: { items: readonly { readonly question: string
   </div>;
 }
 
+/** Where "start your journey" leads: the session offerings, or Contact on the website-only build. */
+export const journeyHref = (navigation: { available: (href: string) => boolean }) =>
+  navigation.available(paths.services) ? paths.services : '/contact';
+
 /** Closing call to action on every brand page: the client's own button text, to the session offerings. */
-export function CtaBand({ href = paths.services, onClick }: { href?: string; onClick?: () => void }) {
+export function CtaBand({ href, onClick }: { href?: string; onClick?: () => void }) {
+  const navigation = useNavigation();
+  href ??= journeyHref(navigation);
   const label = home.hero.buttons.startJourney;
   return <section className="rm-cta" aria-label={label}>
     <NeuralWaves variant="band"/>
@@ -115,7 +129,7 @@ export function AboutPage() {
     <PageHero id="about-title" eyebrow={about.eyebrow} title={about.title}/>
     <Section label={about.title}>
       <div className="rm-about">
-        {/* Portrait slot: the original high-resolution photo of Snnehaa Johri goes here once supplied (plan §3.2). */}
+        <FounderPortrait className="rm-portrait--about"/>
         <div className="rm-prose rm-prose--story">
           <p className="rm-lead"><span className="rm-line">{mark(greeting, 'Snnehaa Johri', part => <strong>{part}</strong>)}</span>
             {lines(firstRest.join('\n'))}</p>
@@ -139,6 +153,7 @@ export function OurStoryPage() {
     <PageHero id="story-title" eyebrow={ourStory.title} title={ourStory.subtitle}/>
     <Section label={ourStory.title}>
       <div className="rm-narrow rm-center">
+        <FounderPortrait className="rm-portrait--story"/>
         <Prose paragraphs={ourStory.paragraphs}/>
         <p className="rm-signoff">{lines(ourStory.signOff)}</p>
       </div>
@@ -254,12 +269,13 @@ export function FaqPage() {
 
 export function ContactPage() {
   const { details, reachOut } = contact;
+  const enquiries = useNavigation().available(paths.enquiry);
   return <div className="rm-brand-page">
     <PageHero id="contact-title" eyebrow={contact.title} title={contact.subtitle}>
       <p className="rm-intro">{contact.intro}</p>
     </PageHero>
     <Section id="enquiry" labelledBy="reach-title">
-      <div className="rm-split">
+      <div className={enquiries ? 'rm-split' : 'rm-narrow'}>
         <div>
           <Heading id="reach-title" eyebrow={reachOut.eyebrow} title={reachOut.title}/>
           <Prose paragraphs={[reachOut.description]}/>
@@ -270,7 +286,7 @@ export function ContactPage() {
             <li>{workingHours}</li>
           </ul>
         </div>
-        <div className="rm-form-card"><EnquiryForm/></div>
+        {enquiries && <div className="rm-form-card"><EnquiryForm/></div>}
       </div>
     </Section>
   </div>;

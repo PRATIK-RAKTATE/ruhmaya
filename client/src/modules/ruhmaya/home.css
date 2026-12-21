@@ -136,15 +136,12 @@
 }
 .rm-home :is(.rm-band,.rm-cta) .rm-btn { position: relative; margin: 0; }
 .rm-founder {
-  padding-right: min(48%, 580px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(40%, 380px);
+  gap: clamp(32px, 6vw, 80px);
+  align-items: center;
 }
-.rm-founder::after {
-  content: '';
-  position: absolute;
-  inset: -24% 0 -24% 54%;
-  background: url('./assets/neural-space.webp') right center / auto 100% no-repeat;
-  mask-image: radial-gradient(ellipse at 68% 50%, black 23%, transparent 70%);
-}
+.rm-founder .rm-portrait { width: 100%; box-shadow: 0 24px 60px rgb(0 0 0 / .5); }
 .rm-home-section:has(.rm-founder) {
   background: #01040a;
   overflow: hidden;
@@ -181,7 +178,7 @@
 .rm-offer-points li::marker { color: var(--rm-gold-text); }
 .rm-home .rm-offer-points a { color: var(--rm-gold-text); text-underline-offset: 3px; }
 .rm-offer-rows { list-style: none; margin-top: auto; padding-top: 24px; }
-.rm-home .rm-offer-rows a {
+.rm-home .rm-offer-rows :is(a, .rm-offer-row) {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -242,8 +239,8 @@
 @media (max-width: 760px) {
   .rm-home .rm-wrap { padding-inline: 22px; }
   .rm-welcome .rm-wrap, .rm-dark-panel { grid-template-columns: 1fr; }
-  .rm-home .rm-founder { max-width: 540px; }
-  .rm-founder::after { display: none; }
+  .rm-home .rm-founder { max-width: 540px; grid-template-columns: 1fr; }
+  .rm-founder .rm-portrait { max-width: 360px; order: -1; }
   .rm-home .rm-cta .rm-wrap { padding-inline: 0; }
   .rm-home .rm-strip a { width: min(100%, 360px); }
   .rm-home .rm-faq-list summary { font-size: 16px; }

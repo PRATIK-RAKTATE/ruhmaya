@@ -1,6 +1,6 @@
 import { SessionOfferings } from './SessionOfferings.js';
 import { Link } from './navigation.js';
-import { CardGrid, CtaBand, FaqList } from './brand.js';
+import { CardGrid, CtaBand, FaqList, FounderPortrait } from './brand.js';
 import { NeuralWaves } from './NeuralWaves.js';
 import { MeditatingFigure } from './MeditatingFigure.js';
 import { about, faq, home, howWeWork, whyRuhmaya } from './content/index.js';
@@ -52,11 +52,14 @@ export function HomePage() {
 
     <section className="rm-section rm-home-section" aria-labelledby="founder-title">
       <div className="rm-wrap rm-founder" data-reveal>
-        <p className="rm-eyebrow">About Me</p>
-        <h2 id="founder-title" className="rm-display">{about.title}</h2>
-        <span className="rm-rule" aria-hidden="true"/>
-        <p className="rm-founder-quote">{greetingStart}<strong>{founder}</strong>{greetingEnd}<br/>{founderLine}</p>
-        <Link className="rm-btn" href="/about">About Me</Link>
+        <div>
+          <p className="rm-eyebrow">About Me</p>
+          <h2 id="founder-title" className="rm-display">{about.title}</h2>
+          <span className="rm-rule" aria-hidden="true"/>
+          <p className="rm-founder-quote">{greetingStart}<strong>{founder}</strong>{greetingEnd}<br/>{founderLine}</p>
+          <Link className="rm-btn" href="/about">About Me</Link>
+        </div>
+        <FounderPortrait/>
       </div>
     </section>
 

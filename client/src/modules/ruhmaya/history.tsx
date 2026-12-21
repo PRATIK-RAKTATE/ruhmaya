@@ -166,14 +166,14 @@ function HistoryView({ clientId, audience, canAssign }: { clientId: string; audi
           {thread && navigation.available(thread) && <ActionLink href={thread} tone="secondary">Open private messages</ActionLink>}
         </div>
         <Appointments history={history} audience={audience}/>
-        <Panel title="Intake">
+        <Panel title="Client Onboarding Forms">
           {history.intake.length ? <ul className="rm-record-list">{history.intake.map(record => <li key={record.intakeId}>
             <div><strong>{formatStatus(record.serviceId)}</strong><p>{dateTime(record.acceptedAt)}</p></div>
             {record.answers && <details><summary>View answers</summary>
               <Facts items={Object.entries(record.answers).map(([key, value]) => [key, formatIntakeAnswer(value)])}/>
             </details>}
-            {canAssign && <ActionLink href={paths.ownerIntake(record.intakeId)} tone="secondary">Open intake record</ActionLink>}
-          </li>)}</ul> : <p>No intake records are available.</p>}
+            {canAssign && <ActionLink href={paths.ownerIntake(record.intakeId)} tone="secondary">Open onboarding form</ActionLink>}
+          </li>)}</ul> : <p>No onboarding forms are available.</p>}
         </Panel>
         <Preferences endpoint={endpoint} rows={history.preferences} refresh={() => { setNotice('Preference saved.'); refresh(value => value + 1); }}/>
         {canAssign && <Assignment endpoint={endpoint} history={history}

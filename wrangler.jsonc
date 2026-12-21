@@ -1,11 +1,12 @@
 {
-  // Static RUHMAYA website only. The build copies ruhmaya.html to index.html:
-  //   npm ci && npm run build -w client && cp server/dist/ruhmaya-client/ruhmaya.html server/dist/ruhmaya-client/index.html
-  // Booking, payments, sign-in, forms and the owner area need the Node server and will not work here.
+  // Website-only RUHMAYA release (no Node server). Cloudflare build command:
+  //   npm ci && npm run build:site
+  // That build leaves out booking, payments, sign-in, enquiries, the onboarding form and the Owner Area,
+  // and hides every link to them. Deploy the Node server and switch to the full build to bring them back.
   "name": "ruhmaya",
   "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "./server/dist/ruhmaya-client",
+    "directory": "./dist/site",
     "not_found_handling": "single-page-application"
   }
 }

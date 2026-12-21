@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../modules/ruhmaya/api.js';
 import { ClientHistoryPage, StaffHistoryPage } from '../modules/ruhmaya/history.js';
-import { AboutPage, ContactPage, FaqPage, HowWeWorkPage, OurStoryPage, WhyRuhmayaPage } from '../modules/ruhmaya/brand.js';
+import { AboutPage, ContactPage, FaqPage, HowWeWorkPage, OurStoryPage, WhyRuhmayaPage, journeyHref } from '../modules/ruhmaya/brand.js';
 import { HomePage } from '../modules/ruhmaya/HomePage.js';
 import logoLight from '../modules/ruhmaya/assets/ruhmaya-logo-light.png';
 import { IntakeReceiptProvider } from '../modules/ruhmaya/intake-receipts.js';
@@ -19,7 +19,7 @@ import { Action, ActionLink, Notice, Page, RequestError, useFormAction, useResou
 
 const modules = import.meta.glob<{ routes: AppRoute[] }>('../modules/{booking,aladin}/routes.tsx', { eager: true });
 
-const routes: AppRoute[] = [
+const allRoutes: AppRoute[] = [
   { path: paths.home, title: 'Come Back to Yourself', audience: 'public', Component: HomePage },
   { path: paths.services, title: 'Services', audience: 'public', Component: ServicesPage },
   { path: paths.enquiry, title: 'Enquiry', audience: 'public', Component: EnquiryPage },
@@ -34,15 +34,21 @@ const routes: AppRoute[] = [
   { path: paths.staff, title: 'Staff workspace', audience: 'staff', Component: StaffPage },
   { path: paths.ownerServices, title: 'Edit services', audience: 'owner', Component: OwnerServicesPage },
   { path: paths.ownerPaymentSettings, title: 'Payment settings', audience: 'owner', Component: OwnerPaymentSettingsPage },
-  { path: paths.ownerIntakes, title: 'Intakes', audience: 'owner', Component: IntakesPage },
+  { path: paths.ownerIntakes, title: 'Onboarding Forms', audience: 'owner', Component: IntakesPage },
   { path: paths.ownerEnquiries, title: 'Enquiries', audience: 'owner', Component: EnquiriesPage },
-  { path: '/owner/intakes/:id', title: 'Intake record', audience: 'owner', Component: IntakeRecordPage },
+  { path: '/owner/intakes/:id', title: 'Onboarding form', audience: 'owner', Component: IntakeRecordPage },
   { path: '/owner/enquiries/:id', title: 'Enquiry record', audience: 'owner', Component: EnquiryRecordPage },
   { path: '/owner/clients/:clientId/history', title: 'Client history', audience: 'staff', Component: StaffHistoryPage },
   { path: paths.clientHistory, title: 'Your history', audience: 'client', Component: ClientHistoryPage },
   { path: '/client/clients/:clientId/history', title: 'Your history', audience: 'client', Component: ClientHistoryPage },
   ...Object.values(modules).flatMap(module => module.routes)
 ];
+
+// Website-only build (`npm run build:site`, static hosting): keep the pages that need no server. Booking, enquiries,
+// sign-in, the onboarding form and staff pages drop out, and every link to them hides through navigation.available().
+const sitePages = new Set([paths.home, '/about', '/our-story', '/why-ruhmaya', '/how-we-work', '/faq', '/contact', paths.reflect]);
+const websiteOnly = import.meta.env.MODE === 'site';
+const routes = websiteOnly ? allRoutes.filter(route => sitePages.has(route.path)) : allRoutes;
 
 function matchRoute(path: string) {
   for (const route of routes) {
@@ -108,7 +114,7 @@ const publicMenu = [
 ];
 
 function Footer() {
-  const explore = [['/our-story', 'Our Story'], ['/how-we-work', 'How We Work'], [paths.reflect, 'Reflection Room']];
+  const explore = [['/about', 'About Me'], ['/our-story', 'Our Story'], ['/how-we-work', 'How We Work'], [paths.reflect, 'Reflection Room']];
   const connect = [['/faq', 'FAQs'], ['/contact', 'Contact']];
   const navigation = useNavigation();
   const links = (items: string[][]) => <ul role="list">{items.filter(([href]) => navigation.available(href))
@@ -132,8 +138,8 @@ function Footer() {
     <div className="rm-footer-legal">
       <p>RUHMAYA offers emotional wellness and personal growth support. These sessions are not a substitute for professional medical or mental health diagnosis or treatment.</p>
       <p>© 2026 RUHMAYA. All rights reserved. <span>Self-awareness · Healing · Becoming</span>
-        {' · '}<Link href={paths.visitorAssistant}>Visitor assistant</Link>
-        {' · '}<Link href={paths.signIn}>Staff sign-in</Link></p>
+        {navigation.available(paths.visitorAssistant) && <>{' · '}<Link href={paths.visitorAssistant}>Visitor assistant</Link></>}
+        {navigation.available(paths.signIn) && <>{' · '}<Link href={paths.signIn}>Staff sign-in</Link></>}</p>
     </div>
   </footer>;
 }
@@ -170,7 +176,7 @@ function Header({ access }: { access: Audience }) {
   const BrandLink = current(paths.home) ? 'a' : Link;
   const options = workspace
     ? [{ href: paths.staff, label: 'Workspace' }, { href: paths.ownerBookings, label: 'Bookings' }, ...(staff.account.role === 'owner' ? [
-      { href: paths.ownerServices, label: 'Services' }, { href: paths.ownerIntakes, label: 'Intakes' },
+      { href: paths.ownerServices, label: 'Services' }, { href: paths.ownerIntakes, label: 'Onboarding Forms' },
       { href: paths.ownerEnquiries, label: 'Enquiries' },
       { href: paths.ownerSchedule, label: 'Schedule' }, { href: paths.ownerPaymentSettings, label: 'Payments' }
     ] : [])]
@@ -205,7 +211,7 @@ function Header({ access }: { access: Audience }) {
                 await api('/api/public/accounts/logout', { method: 'POST', signal });
                 window.location.replace('/client/sign-in');
               })}>Sign out</Action> : exit.pending ? <span role="status">Signing out…</span>
-              : <Link className="rm-btn rm-header-cta" href={paths.services}>Begin your journey</Link>}
+              : <Link className="rm-btn rm-header-cta" href={journeyHref(navigation)}>Begin your journey</Link>}
           </div>
         </nav>
       </div>
@@ -227,7 +233,8 @@ function Shell({ route, params }: { route?: AppRoute; params: Record<string, str
   }, [route, routeKey]);
   const Component = route?.Component;
   const content = Component ? <Component key={routeKey} params={params} search={navigation.search}/>
-    : <Page title="Page not found" narrow><ActionLink href={paths.services}>View services</ActionLink></Page>;
+    : <Page title="Page not found" narrow>{navigation.available(paths.services)
+      ? <ActionLink href={paths.services}>View services</ActionLink> : <ActionLink href={paths.home}>Go to the home page</ActionLink>}</Page>;
   return <div className="ruhmaya">
     <a className="rm-skip" href="#main-content">Skip to content</a>
     <Header access={route?.audience ?? 'public'}/>
@@ -284,7 +291,7 @@ export function App() {
   return <NavigationContext.Provider value={navigation}>
     <IntakeReceiptProvider>
       <ActiveSessions staffActive={matched?.route.audience === 'staff' || matched?.route.audience === 'owner' || matched?.route.path === paths.signIn}
-        clientActive={matched?.route.audience === 'public' || matched?.route.audience === 'client' || matched?.route.path === '/intake/:serviceId' || matched?.route.path === '/book' || matched?.route.path === '/book/:serviceId'}>
+        clientActive={!websiteOnly && (matched?.route.audience === 'public' || matched?.route.audience === 'client' || matched?.route.path === '/intake/:serviceId' || matched?.route.path === '/book' || matched?.route.path === '/book/:serviceId')}>
         <Shell route={matched?.route} params={matched?.params ?? {}}/>
       </ActiveSessions>
     </IntakeReceiptProvider>

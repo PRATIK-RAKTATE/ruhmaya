@@ -85,10 +85,10 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
       <section className="booking-stack">
         {actionNotice && <Banner notice={actionNotice}/>}
         {needsResolution && <Banner error="Payment was verified, but an appointment could not be confirmed. Contact staff to resolve your booking."/>}
-        {paid && submitted && <Banner notice="Intake received."/>}
+        {paid && submitted && <Banner notice="Client Onboarding Form received."/>}
         {paid && !submitted && result.nextAction === 'fill_onboarding_form' && Intake &&
           <section className="booking-panel booking-stack">
-            <h2>Intake</h2>
+            <h2>Client Onboarding Form</h2>
             <Intake serviceId={result.service.id} onAccepted={() => {
               setSubmitted(true);
               refresh();

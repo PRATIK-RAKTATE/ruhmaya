@@ -290,7 +290,7 @@ Top of section: RUHMAYA logo, "Come Back to Yourself." (part of the logo), short
 **Card 1**
 - Heading: `Option 1 – ` + *`Ruhmaya Clarity Session`*
 - Bullets:
-  - `Ruhmaya Client Intake Form.`
+  - `Ruhmaya Client Onboarding Form.`
   - `Choose your preferred format for a one-on-one session:`
 - Price rows:
   - `One-on-One Session – 45 minutes (Online)` · `₹999/-`
@@ -397,7 +397,7 @@ The top of the booking page shows what the visitor is buying, **using only clien
 ### 5.1 Naming
 - Every user-facing title and link becomes **"Client Onboarding Form"**: page `<h1>`, step label in the booking flow, Owner Area menu ("Onboarding Forms"), and email subject lines.
 - The body copy stays verbatim from the supplied form: "Your first step towards understanding yourself better.", "Welcome to RUHMAYA" + paragraph, sections, questions, disclaimer, closing.
-- The Card 1 bullet "Ruhmaya Client Intake Form." stays as it is (exact image text). See decision D2.
+- The Card 1 bullet now reads "Ruhmaya Client Onboarding Form." (client decision, see D2).
 - Bump `intake-form.ts` `version` to `v3` (title change), so each stored submission records the wording the client saw.
 
 ### 5.2 Fields (only these; verify against `intake-form.ts`)
@@ -692,7 +692,7 @@ Items 1–2 can run in parallel. Most page text is already supplied (Appendix A)
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Card 2 (Self Discovery) has no price rows. How does a visitor pick a format? | Make the words "Online" and "In-Person" in the existing bullet into links. No text change. |
-| D2 | Card 1 says "Ruhmaya Client Intake Form." but the form is now named "Client Onboarding Form". | Keep the image text exactly (as instructed); name the form page "Client Onboarding Form". Confirm with the client. |
+| D2 | Card 1 says "Ruhmaya Client Intake Form." but the form is now named "Client Onboarding Form". | ✅ **Decided (client, 21 Dec 2026):** say "Client Onboarding Form" everywhere, including Card 1 and the Clarity intake requirement. |
 | D3 | Progress update form. | ✅ **Decided:** removed. No progress update form. Progress needs the Client Onboarding Form only if the client has none on file; anyone signed in can book it. |
 | D4 | "Other" in Q3/Q5 has no text box ("only these fields"). | Keep it as is. |
 | D5 | The current form has a consent checkbox that is not in the supplied fields. | Keep one required acknowledgement under the disclaimer ("I have read the disclaimer above"), for data-protection consent. Remove it only if the client explicitly declines. |
@@ -1115,7 +1115,7 @@ Number of Sessions: 4 individual sessions (1 per week)
 
 Programme Fee: ₹3,999 (complete four-week programme)
 
-Intake Requirement: Mandatory completion of the Ruhmaya Client Intake Form before the first session.
+Intake Requirement: Mandatory completion of the Ruhmaya Client Onboarding Form before the first session.
 
 Session Structure:
 ● Week 1: Understanding Yourself

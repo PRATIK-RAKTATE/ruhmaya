@@ -61,7 +61,7 @@ export const routes: AppRoute[] = [
   { path: '/book', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/book/:serviceId', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/booking/result/:purchaseId', title: 'Booking result', audience: 'client', Component: ResultRoute },
-  { path: '/onboarding/:serviceId', title: 'Client intake', audience: 'client', Component: ResultRoute },
+  { path: '/onboarding/:serviceId', title: 'Client Onboarding Form', audience: 'client', Component: ResultRoute },
   { path: paths.ownerBookings, title: 'Bookings', audience: 'staff', Component: StaffRoute },
   { path: '/owner/bookings/:purchaseId', title: 'Booking details', audience: 'staff', Component: StaffRoute },
   { path: paths.ownerSchedule, title: 'Working hours', audience: 'owner', Component: props => <StaffRoute {...props} schedule/> },

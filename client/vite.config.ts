@@ -9,10 +9,11 @@ const appPage = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir, ['BRAINER_DEV_API_PORT', 'BRAINER_PORT', 'PORT']);
   const target = 'http://127.0.0.1:' + (env.BRAINER_DEV_API_PORT ?? env.BRAINER_PORT ?? env.PORT ?? '3000');
-  const ruhmaya = mode === 'ruhmaya';
+  const site = mode === 'site';
+  const ruhmaya = mode === 'ruhmaya' || site;
   return {
     root,
-    base: ruhmaya ? '/_ruhmaya/' : './',
+    base: site ? '/' : ruhmaya ? '/_ruhmaya/' : './',
     plugins: [react(), {
       name: 'ruhmaya-browser-routes',
       configureServer(server) {
@@ -38,7 +39,7 @@ export default defineConfig(({ mode }) => {
       }
     }],
     build: {
-      outDir: ruhmaya ? '../server/dist/ruhmaya-client' : '../server/dist/client',
+      outDir: site ? '../dist/site' : ruhmaya ? '../server/dist/ruhmaya-client' : '../server/dist/client',
       emptyOutDir: true,
       ...(ruhmaya && { rolldownOptions: { input: fileURLToPath(new URL('ruhmaya.html', import.meta.url)) } })
     },

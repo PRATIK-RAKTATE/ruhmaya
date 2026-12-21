@@ -107,7 +107,7 @@ function ServiceEditor({ initial }: { initial: Service }) {
   const amountMinor = parseRupees(price.trim());
   const wording = description.trim() || null;
   const changed = wording !== service.description || amountMinor !== service.amountMinor;
-  const termLabels: Record<string, string> = { sessionDuration: 'session duration', sessionCount: 'session count', intakeRequirement: 'intake requirement', priceBasis: 'price basis' };
+  const termLabels: Record<string, string> = { sessionDuration: 'session duration', sessionCount: 'session count', intakeRequirement: 'onboarding form requirement', priceBasis: 'price basis' };
 
   return <Panel title={service.name}>
     <form className="rm-form" noValidate onSubmit={event => {

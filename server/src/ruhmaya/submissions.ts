@@ -176,7 +176,7 @@ export class Submissions {
 
   form(id: ProgrammeId) {
     const form = this.policy.intakeForms.find(form => form.serviceId === id);
-    if (!form) throw unavailable('Intake is currently unavailable for this service.');
+    if (!form) throw unavailable('The Client Onboarding Form is currently unavailable for this service.');
     return form;
   }
 
@@ -184,7 +184,7 @@ export class Submissions {
     const input = intakeInput.parse(body);
     const form = this.form(input.serviceId);
     if (form.version !== input.formVersion) {
-      throw new z.ZodError([{ code: 'custom', path: ['formVersion'], message: 'Load the current intake form.' }]);
+      throw new z.ZodError([{ code: 'custom', path: ['formVersion'], message: 'Load the current Client Onboarding Form.' }]);
     }
     const shape = Object.fromEntries(form.questions.map(question => {
       let schema: z.ZodTypeAny;

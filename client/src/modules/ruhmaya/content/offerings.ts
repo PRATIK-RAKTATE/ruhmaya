@@ -6,7 +6,7 @@ export const offerings = {
     headingPrefix: 'Option 1 – ',
     name: 'Ruhmaya Clarity Session',
     bullets: [
-      'Ruhmaya Client Intake Form.',
+      'Ruhmaya Client Onboarding Form.',
       'Choose your preferred format for a one-on-one session:',
     ],
     priceRows: [
@@ -64,7 +64,7 @@ export const selfDiscoveryDetails = {
   duration: 'Programme Duration: 4 Weeks',
   sessionCount: 'Number of Sessions: 4 individual sessions (1 per week)',
   fee: 'Programme Fee: ₹3,999 (complete four-week programme)',
-  intakeRequirement: 'Intake Requirement: Mandatory completion of the Ruhmaya Client Intake Form before the first session.',
+  intakeRequirement: 'Intake Requirement: Mandatory completion of the Ruhmaya Client Onboarding Form before the first session.',
   structure: {
     title: 'Session Structure:',
     items: [

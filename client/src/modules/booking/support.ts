@@ -41,7 +41,7 @@ export function useBookingRefresh(refresh: () => void, purchaseId?: string) {
 }
 
 const errors: Record<string, string> = {
-  accepted_intake_required: 'An accepted intake for this service and client is required. Please complete the intake again.',
+  accepted_intake_required: 'An accepted Client Onboarding Form for this service and client is required. Please complete the form again.',
   appointment_change_not_allowed: 'The booking policy does not allow this change.',
   appointment_changed: 'This appointment changed. Review its current details before trying again.',
   booking_identity_required: 'We couldn’t load your account email. Please try again.',
