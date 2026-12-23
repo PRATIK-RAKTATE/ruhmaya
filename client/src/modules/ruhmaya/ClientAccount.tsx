@@ -42,7 +42,7 @@ export function ClientAccount({ search }: PageProps) {
   const error = action.error ? <Notice tone="error">{accountError(action.error)}</Notice> : null;
   if (registration) return <div className="rm-staff-signin rm-client-account">
     <Page title="Check your email" narrow intro={`We sent a 6-digit code to ${registration.email}. It works for 15 minutes.`}>
-      <form className="rm-form" onSubmit={event => {
+      <form key="code" className="rm-form" onSubmit={event => {
         const code = new FormData(event.currentTarget).get('code');
         void action.perform(async signal => {
           await api('/api/public/accounts/verify', {
