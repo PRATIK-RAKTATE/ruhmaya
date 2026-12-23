@@ -94,7 +94,7 @@ const privateResponse: RequestHandler = (_req, res, next) => {
   next();
 };
 const notFound: RequestHandler = () => { throw missing(); };
-const applicationPaths = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
+const applicationPaths = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|privacy|terms|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
 const bundledApplicationDirectory = import.meta.url.endsWith('.ts') ? '../../dist/ruhmaya-client/' : '../ruhmaya-client/';
 
 export function loadRuhmayaServerConfig(env: NodeJS.ProcessEnv) {

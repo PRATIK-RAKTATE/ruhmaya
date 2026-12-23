@@ -15,6 +15,8 @@ export const paths = {
   home: '/',
   services: '/services',
   enquiry: '/enquiry',
+  privacy: '/privacy',
+  terms: '/terms',
   intake: (serviceId: string) => '/intake/' + segment(serviceId),
   signIn: '/staff/sign-in',
   staff: '/staff',

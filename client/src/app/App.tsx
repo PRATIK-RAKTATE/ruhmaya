@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../modules/ruhmaya/api.js';
 import { ClientHistoryPage, StaffHistoryPage } from '../modules/ruhmaya/history.js';
-import { AboutPage, ContactPage, FaqPage, HowWeWorkPage, OurStoryPage, WhyRuhmayaPage, journeyHref } from '../modules/ruhmaya/brand.js';
+import { AboutPage, ContactPage, FaqPage, HowWeWorkPage, OurStoryPage, PrivacyPage, TermsPage, WhyRuhmayaPage, journeyHref } from '../modules/ruhmaya/brand.js';
 import { HomePage } from '../modules/ruhmaya/HomePage.js';
 import logoLight from '../modules/ruhmaya/assets/ruhmaya-logo-light.png';
 import { IntakeReceiptProvider } from '../modules/ruhmaya/intake-receipts.js';
@@ -29,6 +29,8 @@ const allRoutes: AppRoute[] = [
   { path: '/how-we-work', title: 'How We Work', audience: 'public', Component: HowWeWorkPage },
   { path: '/faq', title: 'FAQs', audience: 'public', Component: FaqPage },
   { path: '/contact', title: 'Contact', audience: 'public', Component: ContactPage },
+  { path: paths.privacy, title: 'Privacy Policy', audience: 'public', Component: PrivacyPage },
+  { path: paths.terms, title: 'Terms of Service', audience: 'public', Component: TermsPage },
   { path: '/client/sign-in', title: 'Client sign-in', audience: 'public', Component: ClientAccount },
   { path: paths.signIn, title: 'Staff sign-in', audience: 'public', Component: SignInPage },
   { path: paths.staff, title: 'Staff workspace', audience: 'staff', Component: StaffPage },
@@ -46,7 +48,7 @@ const allRoutes: AppRoute[] = [
 
 // Website-only build (`npm run build:site`, static hosting): keep the pages that need no server. Booking, enquiries,
 // sign-in, the onboarding form and staff pages drop out, and every link to them hides through navigation.available().
-const sitePages = new Set([paths.home, '/about', '/our-story', '/why-ruhmaya', '/how-we-work', '/faq', '/contact', paths.reflect]);
+const sitePages = new Set([paths.home, '/about', '/our-story', '/why-ruhmaya', '/how-we-work', '/faq', '/contact', paths.privacy, paths.terms, paths.reflect]);
 const websiteOnly = import.meta.env.MODE === 'site';
 const routes = websiteOnly ? allRoutes.filter(route => sitePages.has(route.path)) : allRoutes;
 
@@ -138,6 +140,7 @@ function Footer() {
     <div className="rm-footer-legal">
       <p>RUHMAYA offers emotional wellness and personal growth support. These sessions are not a substitute for professional medical or mental health diagnosis or treatment.</p>
       <p>© 2026 RUHMAYA. All rights reserved. <span>Self-awareness · Healing · Becoming</span>
+        {' · '}<Link href={paths.privacy}>Privacy Policy</Link>{' · '}<Link href={paths.terms}>Terms of Service</Link>
         {navigation.available(paths.visitorAssistant) && <>{' · '}<Link href={paths.visitorAssistant}>Visitor assistant</Link></>}
         {navigation.available(paths.signIn) && <>{' · '}<Link href={paths.signIn}>Staff sign-in</Link></>}</p>
     </div>
