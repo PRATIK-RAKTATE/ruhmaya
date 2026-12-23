@@ -105,6 +105,16 @@ async function run(t: TestContext, uri?: string) {
   const purchase = await request('/client/booking/purchases', cookie, order);
   assert(purchase.ok, `purchase returned ${purchase.status}: ${await purchase.clone().text()}`);
 
+  const { purchaseId } = await purchase.json() as { purchaseId: string };
+  const mine = await (await request('/client/booking/purchases', cookie)).json() as {
+    items: { purchaseId: string; nextAction: string; sessions: { changes: object }[] }[];
+  };
+  assert.deepEqual(mine.items.map(item => [item.purchaseId, item.nextAction, item.sessions[0].changes]),
+    [[purchaseId, 'checkout', { cancel: false, reschedule: false }]]);
+  assert.equal((await request('/client/booking/purchases')).status, 401);
+  const other = cookieOf(await verify(await register('other@example.test')));
+  assert.deepEqual(await (await request('/client/booking/purchases', other)).json(), { items: [] });
+
   // Resetting keeps the account and ends sessions opened with the old password.
   const reset = await verify(await register('client@example.test', 'another long password'));
   assert.equal(reset.status, 204);

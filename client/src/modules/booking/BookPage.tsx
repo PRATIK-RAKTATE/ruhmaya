@@ -3,7 +3,7 @@ import type { MouseEvent } from 'react';
 import { ArrowRight, CalendarDays, Check, LockKeyhole } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Link } from '../ruhmaya/navigation.js';
-import { Action } from '../ruhmaya/ui.js';
+import { Action, Toast } from '../ruhmaya/ui.js';
 import type { ApiRequest, BookingIntegration, PurchaseResult, Service } from './contracts.js';
 import { bookingReturnParam, saveBookingHandoff, takeBookingHandoff } from './sign-in-handoff.js';
 import { recheckSlots, serviceAvailabilityPath, SlotPicker } from './SlotPicker.js';
@@ -100,9 +100,10 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
   const [notice, setNotice] = useState<string>();
   const [returnSlots, setReturnSlots] = useState<SelectedSlot[] | null>();
   const [unavailableSlots, setUnavailableSlots] = useState<SelectedSlot[]>([]);
+  const [prompts, setPrompts] = useState(0);
   const intentKey = useRef<string | undefined>(undefined);
   const command = useCommand();
-  const canCreate = selected.length === count;
+  const missing = count - selected.length;
   const identity = integration.client;
   const clientState = identity?.state;
   const requiresSignIn = clientState === 'anonymous' ||
@@ -135,6 +136,11 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
     (clientState === 'authenticated' && (returnSlots === undefined || (!!returnSlots && !returned.error))));
 
   function continueToSignIn(event: MouseEvent<HTMLAnchorElement>) {
+    if (missing > 0) {
+      event.preventDefault();
+      setPrompts(value => value + 1);
+      return;
+    }
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const href = saveBookingHandoff(service.id, clientState === 'anonymous' ? selected : [], token =>
       integration.clientSignIn?.(servicePath + '?' + new URLSearchParams({ [bookingReturnParam]: token })));
@@ -148,6 +154,7 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
     setError(undefined);
     setNotice(undefined);
     setSelected(slots);
+    setPrompts(0);
     setReturnSlots(null);
     if (slots.length === count) setUnavailableSlots([]);
   }
@@ -155,7 +162,11 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
   const inputs = JSON.stringify(selected.map(slot => slot.start));
   const lastInputs = useRef(inputs);
   function submit() {
-    if (!canCreate || identity?.state !== 'authenticated') return;
+    if (identity?.state !== 'authenticated') return;
+    if (missing > 0) {
+      setPrompts(value => value + 1);
+      return;
+    }
     setError(undefined);
     setNotice(undefined);
     void command.run(async signal => {
@@ -187,11 +198,13 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
   const formatLabel = service.format === 'online' ? 'Online' : service.format === 'in_person' ? 'In-Person' : undefined;
   const busy = command.busy || checkingReturn;
   return <div className="booking-picker-layout">
+    {prompts > 0 && missing > 0 && <Toast key={prompts}
+      message={count === 1 ? 'Select a time slot to continue.' : `Select ${missing} more ${missing === 1 ? 'slot' : 'slots'} to continue.`}/>}
     <section className="booking-panel booking-stack booking-dates-panel">
-      <h2 tabIndex={-1}>Choose {count === 1 ? 'a date and time' : 'four appointment times'}</h2>
-      {count > 1 && <p>Choose a time for each session. You can select appointments across different dates.</p>}
+      <h2 tabIndex={-1}>Choose {count === 1 ? 'a date and time' : 'your weekly times'}</h2>
+      {count > 1 && <p>Your {count} sessions are one week apart, on the same day and at the same time. Pick the first one, then confirm each following week.</p>}
       <SlotPicker request={request} availabilityPath={serviceAvailabilityPath(service.id)} selected={selected}
-        select={changeSlots} count={count} refresh={refresh} disabled={busy}/>
+        select={changeSlots} count={count} weekly={count > 1} refresh={refresh} disabled={busy}/>
     </section>
     <aside className="booking-panel booking-summary booking-stack">
       <CalendarDays size={22} aria-hidden="true"/><h2>Your booking</h2>
@@ -218,7 +231,7 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
       <Banner error={error ? errorMessage(error) : undefined} notice={error ? undefined : notice}/>
       {!!error && notice && <p role="status">{notice}</p>}
       {requiresSignIn && signIn ? <a href={signIn} onClick={continueToSignIn} className="rm-action rm-action--primary">Sign in to continue <ArrowRight size={17}/></a> :
-        <Action disabled={!canCreate || busy || identity?.state !== 'authenticated'} onClick={submit}>
+        <Action disabled={busy || identity?.state !== 'authenticated'} onClick={submit}>
           {command.busy ? 'Checking your booking…' : 'Review and pay'} <ArrowRight size={17} aria-hidden="true"/>
         </Action>}
       {requiresSignIn && !signIn && <p className="booking-muted">Client sign-in is currently unavailable.</p>}

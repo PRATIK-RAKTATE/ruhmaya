@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
+import { paths } from '../ruhmaya/routes.js';
 import { Action } from '../ruhmaya/ui.js';
 import type { ApiRequest, Amount, Appointment, BookingIntegration, NextAction, PurchaseResult } from './contracts.js';
 import { AppointmentRecording } from './AppointmentRecording.js';
@@ -76,6 +77,7 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
     invalidateBookingReads(purchaseId);
   };
   return <BookingSurface className="booking-appointment">
+    <a className="booking-link" href={paths.clientBookings}>← My bookings</a>
     <PageHeading title="Booking result" action={<Action tone="secondary" onClick={refresh} disabled={read.loading}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh status
     </Action>}>{result?.service.name}</PageHeading>

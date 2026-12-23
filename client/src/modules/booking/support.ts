@@ -62,7 +62,7 @@ const errors: Record<string, string> = {
   payment_reconciliation_unavailable: 'The provider could not verify this payment attempt. Try again shortly.',
   payment_retries_exhausted: 'This purchase has reached its payment attempt limit. Contact staff for help.',
   payment_review_required: 'Staff must finish reviewing the payment before resolving the appointment.',
-  programme_schedule_not_allowed: 'These times do not meet the programme scheduling terms. Review the terms and choose different times.',
+  programme_schedule_not_allowed: 'The sessions must be one week apart, on the same day and at the same time. Remove your times and choose again.',
   provider_attempt_not_found: 'The provider has no matching payment attempt.',
   purchase_not_found: 'This purchase could not be found.',
   schedule_changed: 'Working hours changed. Review the updated availability.',

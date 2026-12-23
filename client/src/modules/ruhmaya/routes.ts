@@ -26,6 +26,7 @@ export const paths = {
   ownerIntake: (id: string) => '/owner/intakes/' + segment(id),
   ownerEnquiry: (id: string) => '/owner/enquiries/' + segment(id),
   staffHistory: (clientId: string) => '/owner/clients/' + segment(clientId) + '/history',
+  clientBookings: '/client/bookings',
   clientHistory: '/client/history',
   book: (serviceId: string) => '/book/' + segment(serviceId),
   bookingResult: (id: string) => '/booking/result/' + segment(id),

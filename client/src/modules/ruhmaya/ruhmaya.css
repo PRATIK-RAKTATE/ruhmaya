@@ -432,7 +432,7 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
 .rm-intake-wizard .rm-actions button:last-child { margin-left: auto; }
 .rm-intake-wizard .rm-intake-section h3 { color: var(--rm-accent); font-size: .9rem; letter-spacing: .05em; }
 
-.rm-intake-toast {
+.rm-toast {
   position: fixed;
   z-index: 80;
   top: 18px;
@@ -450,7 +450,7 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
   box-shadow: 0 10px 36px #0006;
   font: 500 15px/1.5 var(--rm-font-ui);
 }
-.rm-intake-toast button {
+.rm-toast button {
   margin-left: auto;
   border: none;
   color: inherit;
@@ -460,3 +460,17 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
 }
 .rm-intake-wizard .rm-field:has(.rm-field-error) > :is(label, legend) { color: var(--rm-error); }
 .rm-intake-wizard .rm-field { scroll-margin-block: 130px; }
+
+/* The contact bar links to bookings on wide screens; the collapsed menu does on small ones. */
+.rm-contact-links { display: flex; align-items: center; gap: 18px; }
+.rm-contact-bar .rm-contact-links > a:first-child:not(.rm-social) { color: var(--rm-gold-ref); padding-block: 6px; }
+.ruhmaya .rm-header--public .rm-header-bookings { display: none; }
+@media (max-width: 1380px) {
+  .ruhmaya .rm-header--public .rm-header-bookings { display: inline-flex; align-items: center; min-height: 44px; color: var(--rm-gold-ref); font: 400 15px/1.3 var(--rm-font-ui); text-decoration: none; }
+}
+@media (max-width: 900px) {
+  .rm-contact-links { display: none; }
+}
+
+.rm-format-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 26rem; }
+.ruhmaya .rm-form[hidden] { display: none; }
