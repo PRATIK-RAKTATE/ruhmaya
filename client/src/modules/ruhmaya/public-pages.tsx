@@ -15,6 +15,7 @@ import { Action, ActionLink, Field, FieldGroup, Notice, Page, Panel, RequestErro
 import type { IntakeAnswer } from './ui.js';
 
 export type Service = {
+  programme: string; format: 'online' | 'in_person';
   id: string; name: string; description: string | null; amountMinor: number; currency: 'INR';
   priceBasis: 'session' | 'programme' | null; durationMinutes: number | null; sessionCount: number | null;
   programmeWeeks: number | null; intakeRequired: boolean | null; schedulingEligible: boolean; pendingTerms: string[];

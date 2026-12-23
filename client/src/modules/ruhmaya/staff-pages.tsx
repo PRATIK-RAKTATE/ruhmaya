@@ -1,5 +1,5 @@
 import { GoogleAccountLink } from './GoogleAccountLink.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { api, ApiError } from './api.js';
 import { localURL, useNavigation } from './navigation.js';
 import type { Service } from './public-pages.js';
@@ -98,7 +98,7 @@ function parseRupees(value: string) {
   if (paise > 0 && paise <= 999_999_999) return paise;
 }
 
-function ServiceEditor({ initial }: { initial: Service }) {
+function OfferEditor({ initial, hidden }: { initial: Service; hidden: boolean }) {
   const [service, setService] = useState(initial);
   const [description, setDescription] = useState(initial.description ?? '');
   const [price, setPrice] = useState((initial.amountMinor / 100).toFixed(2));
@@ -109,37 +109,54 @@ function ServiceEditor({ initial }: { initial: Service }) {
   const changed = wording !== service.description || amountMinor !== service.amountMinor;
   const termLabels: Record<string, string> = { sessionDuration: 'session duration', sessionCount: 'session count', intakeRequirement: 'onboarding form requirement', priceBasis: 'price basis' };
 
-  return <Panel title={service.name}>
-    <form className="rm-form" noValidate onSubmit={event => {
-      if (!changed) { event.preventDefault(); return; }
-      setSaved(false);
-      void action.perform(async signal => {
-        if (!amountMinor) throw new ApiError(400, 'VALIDATION', 'Check the price.', undefined, [
-          { path: 'amountMinor', code: 'invalid_price', message: 'Enter a positive amount in rupees with up to two decimal places.' }
-        ]);
-        const saved = await api<Service>('/api/owner/services/' + encodeURIComponent(service.id), {
-          method: 'PATCH', signal,
-          body: { ...(wording !== service.description && { description: wording }), ...(amountMinor !== service.amountMinor && { amountMinor }) }
-        });
-        setService(saved);
-        setDescription(saved.description ?? '');
-        setPrice((saved.amountMinor / 100).toFixed(2));
-        setSaved(true);
-      }, { event });
-    }}>
-      {savedNotice && <Notice tone="success">Service updated.</Notice>}
-      <RequestError error={action.error}/>
-      {service.pendingTerms.length > 0 && <p className="rm-muted">Pending terms · {service.pendingTerms.map(term => termLabels[term] ?? formatStatus(term)).join(', ')}</p>}
-      <Field label="Description" error={issue(action.error, 'description')}>
-        {props => <textarea {...props} rows={3} maxLength={4000} disabled={action.pending} value={description}
-          onChange={event => { setDescription(event.target.value); setSaved(false); }}/>}
-      </Field>
-      <Field label="Price (INR)" error={issue(action.error, 'amountMinor')}>
-        {props => <input {...props} inputMode="decimal" disabled={action.pending} value={price}
-          onChange={event => { setPrice(event.target.value); setSaved(false); }}/>}
-      </Field>
-      <div className="rm-actions"><Action type="submit" disabled={action.pending || !changed}>{action.pending ? 'Saving…' : 'Save service'}</Action></div>
-    </form>
+  return <form className="rm-form" hidden={hidden} noValidate onSubmit={event => {
+    if (!changed) { event.preventDefault(); return; }
+    setSaved(false);
+    void action.perform(async signal => {
+      if (!amountMinor) throw new ApiError(400, 'VALIDATION', 'Check the price.', undefined, [
+        { path: 'amountMinor', code: 'invalid_price', message: 'Enter a positive amount in rupees with up to two decimal places.' }
+      ]);
+      const saved = await api<Service>('/api/owner/services/' + encodeURIComponent(service.id), {
+        method: 'PATCH', signal,
+        body: { ...(wording !== service.description && { description: wording }), ...(amountMinor !== service.amountMinor && { amountMinor }) }
+      });
+      setService(saved);
+      setDescription(saved.description ?? '');
+      setPrice((saved.amountMinor / 100).toFixed(2));
+      setSaved(true);
+    }, { event });
+  }}>
+    {savedNotice && <Notice tone="success">Service updated.</Notice>}
+    <RequestError error={action.error}/>
+    {service.pendingTerms.length > 0 && <p className="rm-muted">Pending terms · {service.pendingTerms.map(term => termLabels[term] ?? formatStatus(term)).join(', ')}</p>}
+    <Field label="Description" error={issue(action.error, 'description')}>
+      {props => <textarea {...props} rows={3} maxLength={4000} disabled={action.pending} value={description}
+        onChange={event => { setDescription(event.target.value); setSaved(false); }}/>}
+    </Field>
+    <Field label="Price (INR)" error={issue(action.error, 'amountMinor')}>
+      {props => <input {...props} inputMode="decimal" disabled={action.pending} value={price}
+        onChange={event => { setPrice(event.target.value); setSaved(false); }}/>}
+    </Field>
+    <div className="rm-actions"><Action type="submit" disabled={action.pending || !changed}>{action.pending ? 'Saving…' : 'Save ' + formatLabels[service.format]}</Action></div>
+  </form>;
+}
+
+const formatLabels = { online: 'Online', in_person: 'In-Person' };
+
+/** One card per service. Both forms stay mounted, so switching format keeps unsaved edits. */
+function ServiceEditor({ offers }: { offers: Service[] }) {
+  const [selected, select] = useState(offers[0].id);
+  const name = useId();
+  return <Panel title={offers[0].name}>
+    <div className="rm-stack">
+      <fieldset className="rm-fieldset">
+        <legend>Session format</legend>
+        <div className="rm-choice-list rm-format-choice">{offers.map(({ id, format }) => <label key={id} className="rm-choice-option">
+          <input type="radio" name={name} checked={id === selected} onChange={() => select(id)}/>{formatLabels[format]}
+        </label>)}</div>
+      </fieldset>
+      {offers.map(offer => <OfferEditor key={offer.id} initial={offer} hidden={offer.id !== selected}/>)}
+    </div>
   </Panel>;
 }
 
@@ -150,7 +167,8 @@ export function OwnerServicesPage() {
     <div className="rm-stack">
       {result.loading ? <Notice>Loading services…</Notice>
         : result.error ? <><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></>
-          : result.data?.length ? result.data.map(service => <ServiceEditor key={service.id} initial={service}/>)
+          : result.data?.length ? [...new Set(result.data.map(service => service.programme))].map(programme =>
+            <ServiceEditor key={programme} offers={result.data!.filter(service => service.programme === programme)}/>)
             : <Notice>There are no services to edit.</Notice>}
     </div>
   </Page>;

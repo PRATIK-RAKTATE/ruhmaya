@@ -471,3 +471,6 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
 @media (max-width: 900px) {
   .rm-contact-links { display: none; }
 }
+
+.rm-format-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 26rem; }
+.ruhmaya .rm-form[hidden] { display: none; }
