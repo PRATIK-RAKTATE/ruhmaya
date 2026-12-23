@@ -8,6 +8,7 @@ import { clientSignIn, useSessions } from '../ruhmaya/session.js';
 import type { ClientAccess } from '../ruhmaya/session.js';
 import { useResource } from '../ruhmaya/ui.js';
 import { BookPage } from './BookPage.js';
+import { MyBookings } from './MyBookings.js';
 import type { BookingIntegration } from './contracts.js';
 import { ResultPage } from './ResultPage.js';
 import { SchedulePage } from './SchedulePage.js';
@@ -60,6 +61,7 @@ export const routes: AppRoute[] = [
   { path: '/intake/:serviceId', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/book', title: 'Book an appointment', audience: 'public', Component: BookRoute },
   { path: '/book/:serviceId', title: 'Book an appointment', audience: 'public', Component: BookRoute },
+  { path: paths.clientBookings, title: 'My bookings', audience: 'client', Component: MyBookings },
   { path: '/booking/result/:purchaseId', title: 'Booking result', audience: 'client', Component: ResultRoute },
   { path: '/onboarding/:serviceId', title: 'Client Onboarding Form', audience: 'client', Component: ResultRoute },
   { path: paths.ownerBookings, title: 'Bookings', audience: 'staff', Component: StaffRoute },

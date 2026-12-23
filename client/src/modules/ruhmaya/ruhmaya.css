@@ -460,3 +460,14 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
 }
 .rm-intake-wizard .rm-field:has(.rm-field-error) > :is(label, legend) { color: var(--rm-error); }
 .rm-intake-wizard .rm-field { scroll-margin-block: 130px; }
+
+/* The contact bar links to bookings on wide screens; the collapsed menu does on small ones. */
+.rm-contact-links { display: flex; align-items: center; gap: 18px; }
+.rm-contact-bar .rm-contact-links > a:first-child:not(.rm-social) { color: var(--rm-gold-ref); padding-block: 6px; }
+.ruhmaya .rm-header--public .rm-header-bookings { display: none; }
+@media (max-width: 1380px) {
+  .ruhmaya .rm-header--public .rm-header-bookings { display: inline-flex; align-items: center; min-height: 44px; color: var(--rm-gold-ref); font: 400 15px/1.3 var(--rm-font-ui); text-decoration: none; }
+}
+@media (max-width: 900px) {
+  .rm-contact-links { display: none; }
+}

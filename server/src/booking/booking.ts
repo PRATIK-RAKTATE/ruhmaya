@@ -247,7 +247,7 @@ export class Booking<P> {
       const canMeet = await this.deps.access.allows(principal, 'meet:read', sessionTarget);
       const calendar = session.calendar;
       return {
-        ...dateView(session), revision: session.revision,
+        ...dateView(session), changes: this.allowedChanges(stored.current, session), revision: session.revision,
         calendar: { event: calendar.event, meet: calendar.meet, failure: calendar.failure, nextCheck: calendar.dueAt,
           eventId: canMeet ? calendar.eventId : undefined,
           conferenceRequestId: canMeet && purchase.service.online ? calendar.conferenceRequestId : undefined,
@@ -342,6 +342,15 @@ export class Booking<P> {
       receiptUploadedAt: payment?.receipt ? new Date(payment.receipt.uploadedAt).toISOString() : undefined,
       status: staffStatus(current.attention, view.sessions),
     };
+  }
+
+  /** The signed-in client's 50 newest purchases. */
+  async ownPurchases(principal: P) {
+    const buyer = await this.deps.access.buyer(principal);
+    if (!buyer?.clientId) throw new BookingError(403, 'booking_identity_required');
+    await requireAccess(this.deps.access, principal, 'client:bookings', { clientId: buyer.clientId });
+    const purchases = await this.store.find('purchases', { 'buyer.clientId': buyer.clientId }, { sort: { expiresAt: -1, _id: 1 }, limit: 50 });
+    return { items: await Promise.all(purchases.map(purchase => this.resultView(principal, purchase))) };
   }
 
   async clientPurchases(principal: P, clientId: string, after?: string) {
@@ -751,6 +760,13 @@ export class Booking<P> {
     }
   }
 
+  /** What the policy currently permits, so pages offer only actions that can succeed. */
+  private allowedChanges(purchase: Purchase, session: Appointment) {
+    const allows = (operation: 'reschedule' | 'cancel') =>
+      this.deps.policy.change({ operation, purchase, starts: [], session, now: this.now() });
+    return { cancel: allows('cancel'), reschedule: session.status === 'confirmed' && allows('reschedule') };
+  }
+
   private checkChange(operation: 'reschedule' | 'cancel' | 'resolve', purchase: Purchase, starts: readonly number[], session?: Appointment) {
     if (!this.deps.policy.change({ operation, purchase, starts, session, now: this.now() })) {
       throw new BookingError(409, 'appointment_change_not_allowed');
@@ -800,7 +816,7 @@ export class Booking<P> {
     const expired = !purchase.paidAttemptId && purchase.expiresAt <= this.now();
     const sessionStatus = (session: Appointment) => expired && session.status === 'awaiting_payment' ? 'expired' : session.status;
     const items = await Promise.all(sessions.map(async (session, index) => ({
-      ...dateView(session), status: sessionStatus(session), email: delivery[index],
+      ...dateView(session), changes: this.allowedChanges(purchase, session), status: sessionStatus(session), email: delivery[index],
       joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' &&
         await this.deps.access.allows(principal, 'meet:read', purchaseTarget(purchase, session._id))
         ? session.calendar.joinUrl : undefined,

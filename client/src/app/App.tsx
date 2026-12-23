@@ -152,6 +152,7 @@ const icon = (path: string) => <svg viewBox="0 0 24 24" width="14" height="14" a
 
 /** Reference-style contact bar: the client's top-bar line (D17) with her contact details (Appendix A.11) and hours (§6.9). */
 function ContactBar() {
+  const navigation = useNavigation();
   return <div className="rm-contact-bar">
     <div className="rm-contact-bar-inner">
       <ul className="rm-contact-items" role="list">
@@ -160,8 +161,11 @@ function ContactBar() {
         <li><a href="mailto:ruhmaya.life@gmail.com">{icon('M3 6h18v12H3zM3 6l9 7 9-7')}ruhmaya.life@gmail.com</a></li>
       </ul>
       <p className="rm-topbar">✦ A JOURNEY BACK TO YOURSELF ✦</p>
-      <a className="rm-social" href="https://instagram.com/ruhmaya.life" target="_blank" rel="noopener" aria-label="Instagram: Ruhmaya.life">
-        {icon('M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17.5 6.5h.01')}</a>
+      <div className="rm-contact-links">
+        {navigation.available(paths.clientBookings) && <Link href={paths.clientBookings}>My bookings</Link>}
+        <a className="rm-social" href="https://instagram.com/ruhmaya.life" target="_blank" rel="noopener" aria-label="Instagram: Ruhmaya.life">
+          {icon('M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17.5 6.5h.01')}</a>
+      </div>
     </div>
   </div>;
 }
@@ -184,7 +188,7 @@ function Header({ access }: { access: Audience }) {
       { href: paths.ownerSchedule, label: 'Schedule' }, { href: paths.ownerPaymentSettings, label: 'Payments' }
     ] : [])]
     : access === 'client' || client.status === 'ready' ? [
-      { href: paths.services, label: 'Services' }
+      { href: paths.services, label: 'Services' }, { href: paths.clientBookings, label: 'My bookings' }
     ] : publicMenu;
 
   useEffect(() => setOpen(false), [navigation.pathname]);
@@ -214,7 +218,10 @@ function Header({ access }: { access: Audience }) {
                 await api('/api/public/accounts/logout', { method: 'POST', signal });
                 window.location.replace('/client/sign-in');
               })}>Sign out</Action> : exit.pending ? <span role="status">Signing out…</span>
-              : <Link className="rm-btn rm-header-cta" href={journeyHref(navigation)}>Begin your journey</Link>}
+              : <>
+                {navigation.available(paths.clientBookings) && <Link className="rm-header-bookings" href={paths.clientBookings}>My bookings</Link>}
+                <Link className="rm-btn rm-header-cta" href={journeyHref(navigation)}>Begin your journey</Link>
+              </>}
           </div>
         </nav>
       </div>
