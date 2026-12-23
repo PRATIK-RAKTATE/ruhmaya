@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Server } from 'node:http';
 import { MongoClient } from 'mongodb';
+import { MemoryFiles, memoryBucket } from '../src/storage/bucket.js';
 import { createRecordingConsentFeature } from '../src/recording-consent/routes.js';
 import { RecordingConsentStore } from '../src/recording-consent/store.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
@@ -737,6 +738,13 @@ test('MongoDB persists parallel session consent decisions and withdrawal across 
   assert.equal(await db.collection('ruhmaya_recording_consents').countDocuments(), 1);
 });
 
+test('production booking refuses to start without a file bucket for payment files', async () => {
+  const booking = { mail: { async send() { return { providerMessageId: 'unused' }; } } } as unknown as NonNullable<RuhmayaOptions['booking']>;
+  await assert.rejects(createRuhmayaApp({
+    env: { BRAINER_MODE: 'production', RUHMAYA_ORIGIN: 'https://ruhmaya.example.test', MONGODB_URI: 'mongodb://unused.invalid' }, booking
+  }), /Set R2_BUCKET for payment files/);
+});
+
 test('MongoDB shares Brainer lifecycle and persists staff sessions, catalogue edits and submissions across restarts', { skip: !mongoUri }, async t => {
   const env = {
     BRAINER_MODE: 'production', RUHMAYA_ORIGIN: 'https://ruhmaya.example.test',
@@ -779,6 +787,7 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
     async dispatch() { return { status: 'rejected', code: 'fixture_disabled' } as const; }
   };
   const host = await fixture(t, {
+    files: memoryBucket(),
     env: {
       BRAINER_MODE: 'production', RUHMAYA_ORIGIN: 'https://ruhmaya.example.test',
       RUHMAYA_OWNER_EMAIL: ownerEmail, MONGODB_URI: mongoUri,
@@ -1016,7 +1025,7 @@ test('mounted Booking and Aladin reconcile verified payments, slot conflicts, me
 test('booked recorder tickets are bound to the signed-in instructor, session and original assignment', async t => {
   const { RecordingStorage, recordingConfig } = await import('../src/recordings/storage.js');
   const records = new Records();
-  const storage = new RecordingStorage(recordingConfig({}), records);
+  const storage = new RecordingStorage(recordingConfig({}), records, new MemoryFiles(['recordings/']));
   const store = new RecordingConsentStore(records);
   const [clientId, sessionId, secondSession] = [randomUUID(), randomUUID(), randomUUID()];
   const host = await fixture(t, { features: services => [createRecordingConsentFeature(services, {
@@ -1194,9 +1203,9 @@ test('submission policy defaults to version-controlled intake forms while preser
   assert.equal(custom.intakeForms.length, 1);
   assert.equal(custom.intakeForms[0].version, 'fixture-v1');
 
-  const envExample = await readFile(new URL('../../.env.example', import.meta.url), 'utf8');
-  const match = envExample.match(/^RUHMAYA_SUBMISSION_POLICY='([^']+)'$/m);
-  assert(match, '.env.example must configure RUHMAYA_SUBMISSION_POLICY');
+  const productionEnv = await readFile(new URL('../production.env', import.meta.url), 'utf8');
+  const match = productionEnv.match(/^RUHMAYA_SUBMISSION_POLICY='([^']+)'$/m);
+  assert(match, 'server/production.env must configure RUHMAYA_SUBMISSION_POLICY');
   const examplePolicy = loadSubmissionPolicy(match[1]);
   assert.deepEqual(examplePolicy.intakeForms.map(form => form.serviceId), ['clarity', 'self-discovery', 'progress']);
   assert.equal(examplePolicy.intakeForms[0].questions.length, 20);

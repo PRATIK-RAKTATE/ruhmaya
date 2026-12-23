@@ -9,6 +9,7 @@ import {
 import type {
   BookingDependencies, PaymentObservation, Service, Webhook,
 } from '../src/booking/index.js';
+import { MemoryFiles } from '../src/storage/bucket.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
 import { memoryStore } from './fixtures/booking.js';
@@ -686,7 +687,7 @@ test('Full recording pipeline links generated Google Calendar Meet link with Mee
     accessToken: createCalendarTokenProvider(calConfig.credentials),
   });
   const records = new Records();
-  const storage = new RecordingStorage(recordingConfig({}), records);
+  const storage = new RecordingStorage(recordingConfig({}), records, new MemoryFiles(['recordings/']));
   const consentStore = new RecordingConsentStore(records);
 
   const app = await createRuhmayaApp({

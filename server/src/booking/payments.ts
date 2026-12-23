@@ -6,7 +6,8 @@ import type {
   Amount, BookingDependencies, Checkout, PaymentAttempt, PaymentObservation, Purchase, Webhook,
 } from './contracts.js';
 import type { Email } from './email.js';
-import { checkReceipt, storeReceipt } from './receipts.js';
+import { isMissing } from '../storage/bucket.js';
+import { checkReceipt, storeReceipt, uploadReceipt } from './receipts.js';
 import type { BookingData, BookingStore } from './store.js';
 
 const priorities = { pending: 0, failed: 1, cancelled: 2, successful: 3 };
@@ -174,6 +175,10 @@ export class Payments<P> {
     this.checkOpen(purchase, this.now());
     if (!utrSchema.safeParse(utr).success) throw new BookingError(422, 'invalid_utr');
     const file = checkReceipt(bytes, declaredType);
+    // Store the file before the record so that a record never points at a missing file.
+    const files = this.deps.files;
+    const stored = await uploadReceipt(files, purchaseId, bytes, file);
+    let replaced: string | undefined;
     const result = await this.store.transaction(async data => {
       const fresh = await getPurchase(data, purchaseId);
       const uploadedAt = this.now();
@@ -182,7 +187,7 @@ export class Payments<P> {
       if (!attempt || attempt.purchaseId !== purchaseId || attempt.method !== 'manual_upi' ||
         attempt.status !== 'pending' || attempt.review) throw new BookingError(409, 'receipt_already_reviewed');
 
-      attempt.receipt = await storeReceipt(data, attempt, bytes, file, uploadedAt, utr);
+      ({ receipt: attempt.receipt, replaced } = await storeReceipt(data, attempt, stored, file, uploadedAt, utr));
       attempt.updatedAt = uploadedAt;
       flag(fresh, 'receipt_to_verify');
       const reviewWindow = this.deps.policy.reviewWindowMinutes ?? 1440;
@@ -204,7 +209,13 @@ export class Payments<P> {
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_received');
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_to_verify');
       return { receiptUploadedAt: new Date(uploadedAt).toISOString(), expiresAt: new Date(fresh.expiresAt).toISOString() };
+    }).catch(async error => {
+      // A lost commit acknowledgement can hide a saved record. Keep the file if its record exists.
+      if (!await this.store.get('receipts', stored.fileId).catch(() => true)) await files!.delete({ key: stored.key }).catch(() => {});
+      throw error;
     });
+    // The orphan sweep removes the replaced file if this delete fails.
+    if (replaced) await files!.delete({ key: replaced }).catch(() => {});
     this.deps.onWorkQueued?.();
     return result;
   }
@@ -231,7 +242,7 @@ export class Payments<P> {
 
   async readReceipt(principal: P, purchaseId: string, attemptId: string) {
     await requireAccess(this.deps.access, principal, 'staff:list');
-    return this.store.snapshot(async data => {
+    const file = await this.store.snapshot(async data => {
       const purchase = await getPurchase(data, purchaseId);
       await requireAccess(this.deps.access, principal, 'staff:read', purchaseTarget(purchase));
       const attempt = await this.receiptAttempt(data, purchaseId, attemptId);
@@ -239,9 +250,17 @@ export class Payments<P> {
       if (!file || file.purchaseId !== purchaseId || file.attemptId !== attemptId) {
         throw new BookingError(404, 'receipt_not_found');
       }
-      if (file.deletedAt !== undefined || !file.data) throw new BookingError(410, 'receipt_deleted');
-      return { contentType: file.contentType, bytes: Buffer.from(file.data.buffer.subarray(0, file.data.position)) };
+      if (file.deletedAt !== undefined) throw new BookingError(410, 'receipt_deleted');
+      return file;
     });
+    if (!this.deps.files) throw new BookingError(503, 'receipt_storage_unavailable');
+    try {
+      const { body } = await this.deps.files.get({ key: file.key });
+      return { contentType: file.contentType, size: file.size, body };
+    } catch (error) {
+      if (isMissing(error)) throw new BookingError(404, 'receipt_not_found');
+      throw error;
+    }
   }
 
   async reviewReceipt(principal: P, purchaseId: string, attemptId: string, decision: 'approve' | 'reject', reason?: string) {

@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Request, RequestHandler, Router } from 'express';
 import { join, resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { logger } from '../brainer/observe.js';
@@ -20,6 +21,8 @@ import { openGoogleAccounts } from '../google-account/routes.js';
 import { loadMeetConfig } from '../meet/config.js';
 import { createMeetPresenceFeature } from '../meet/routes.js';
 import { openRecordingStorage } from '../recordings/storage.js';
+import { openBucket } from '../storage/bucket.js';
+import type { Bucket } from '../storage/bucket.js';
 import { createManualRecordingConsentFeature, createRecordingConsentFeature } from '../recording-consent/routes.js';
 import { RecordingConsentStore } from '../recording-consent/store.js';
 import { Catalogue, offerId, offerOf, programmeId, programmeOf } from './catalogue.js';
@@ -50,6 +53,8 @@ export interface FeatureServices {
   context: UserContext;
   chat: Chat;
   businessSettings?(): Promise<BusinessSettings>;
+  /** The shared file bucket, one folder per feature. Undefined when no bucket is configured. */
+  files?: Bucket;
   principal(req: Request): Principal;
 }
 
@@ -76,6 +81,8 @@ export interface RuhmayaOptions {
   email?: SubmissionEmail;
   history?: HistorySources;
   features?: (services: FeatureServices) => Promise<RuhmayaFeature[]> | RuhmayaFeature[];
+  /** The shared file bucket. Defaults to the bucket in the R2_* settings, or an in-memory bucket in memory mode. */
+  files?: Bucket;
 }
 
 const json = express.json({ limit: '256kb', strict: true });
@@ -129,13 +136,15 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       /[\\\x00-\x20\x7f#]/.test(clientBrowser.signInPath))) {
     throw new Error('Invalid RUHMAYA client sign-in path');
   }
+  const files = options.files ?? openBucket(env);
+  if (!files && secure && options.booking) throw new Error('Set R2_BUCKET for payment files');
   const applicationDirectory = resolve(options.applicationDirectory ?? fileURLToPath(new URL(bundledApplicationDirectory, import.meta.url)));
   async function authenticateClient(req: Request) {
     const principal = await options.clients?.authenticate(req);
     return principal?.kind === 'client' && uuid.safeParse(principal.id).success ? principal : undefined;
   }
   const management = await createBrainerManagement({
-    env, assetsDirectory: options.assetsDirectory, actorId: res => res.locals.ruhmayaStaffId
+    env, assetsDirectory: options.assetsDirectory, actorId: res => res.locals.ruhmayaStaffId, files: files?.brainer
   });
   const features: RuhmayaFeature[] = [];
   const closeResources = async () => {
@@ -153,7 +162,12 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const access = new Access(records, options.clients?.actions);
     const staff = new StaffSessions(records, accounts, secure);
     const catalogue = new Catalogue(records, access);
-    const business = new BusinessSettingsStore(records, access);
+    const business = new BusinessSettingsStore(records, access, files?.payments);
+    if (files) {
+      const sweep = () => void business.sweepQr().catch(() => logger.warn({ event: 'payment_qr_sweep_failed' }));
+      const timer = setInterval(sweep, 86_400_000).unref();
+      features.push({ async close() { clearInterval(timer); } });
+    }
     let email = options.email;
     const historySources = { ...options.history };
     const submissions = new Submissions(records, access, policy, () => email);
@@ -162,6 +176,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const services: FeatureServices = {
       db: records.db, brainer: management.brainer, access, catalogue, submissions, context, chat,
       businessSettings: () => business.businessSettings(),
+      files,
       principal(req) {
         const principal = principals.get(req);
         if (!principal) throw unauthenticated();
@@ -199,7 +214,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     const meetPresence = meet && createMeetPresenceFeature(services, meet, booking?.booking, googleAccounts?.readParticipants);
     if (meetPresence) features.push(meetPresence);
     const local = meetPresence && (booking || (env.NODE_ENV === 'development' && meetPresence.readManualRecordingRoster))
-      ? await openRecordingStorage(env, [applicationDirectory, ...(options.assetsDirectory ? [options.assetsDirectory] : [])])
+      ? await openRecordingStorage(env, files?.recordings)
         .catch(() => { logger.error({ event: 'private_recording_storage_unavailable' }); return undefined; }) : undefined;
     if (local) features.push({ close: local.close });
     if (env.NODE_ENV === 'development' && env.BRAINER_MODE === 'memory' && meetPresence?.readManualRecordingRoster) {
@@ -283,7 +298,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     app.get('/healthz', async (_req, res) => {
       res.set('Cache-Control', 'no-store');
       try {
-        await management.ping();
+        await Promise.all([management.ping(), files?.ping()]);
         res.json({ status: 'ok' });
       } catch {
         res.status(503).json({ status: 'unavailable' });
@@ -306,7 +321,9 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     });
     app.get(paymentQrUrl, async (_req, res) => {
       const qr = await business.readQr();
-      res.set({ 'Cache-Control': 'public, max-age=300', 'Content-Type': qr.contentType }).send(qr.bytes);
+      res.set({ 'Cache-Control': 'public, max-age=300', 'Content-Type': qr.contentType, 'X-Content-Type-Options': 'nosniff' });
+      if (qr.size !== undefined) res.set('Content-Length', String(qr.size));
+      await pipeline(qr.body, res);
     });
 
     const paymentSettings = express.Router();

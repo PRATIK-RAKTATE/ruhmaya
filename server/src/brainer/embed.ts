@@ -1,5 +1,6 @@
 import type { Express, Response } from 'express';
 import type { Db } from 'mongodb';
+import type { FileStore } from '../storage/bucket.js';
 import { createHttp } from './http.js';
 import type { BrainerClient } from './index.js';
 import { inferenceMethods } from './inference.js';
@@ -10,6 +11,8 @@ export interface BrainerManagementOptions {
   env?: NodeJS.ProcessEnv;
   assetsDirectory?: string;
   actorId?: (response: Response) => string;
+  /** The brainer/ folder of the shared bucket. */
+  files?: FileStore;
 }
 
 export interface BrainerManagement extends BrainerClient {
@@ -20,7 +23,7 @@ export interface BrainerManagement extends BrainerClient {
 
 export async function createBrainerManagement(options: BrainerManagementOptions = {}): Promise<BrainerManagement> {
   const env = options.env ?? process.env;
-  const runtime = await buildRuntime(env, true);
+  const runtime = await buildRuntime(env, true, options.files);
   try {
     const app = createHttp(runtime, options.assetsDirectory, options.actorId);
     const stopMaintenance = scheduleMaintenance(runtime);

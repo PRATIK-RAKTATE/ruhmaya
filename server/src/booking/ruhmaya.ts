@@ -165,6 +165,7 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
     address: async () => (await paymentSettings?.())?.inPersonAddress,
   });
   const operations = createBooking<Caller>(store, {
+    files: host.files?.payments,
     ...options,
     paymentSettings,
     staffActorId: principal => principal ? actorOf(principal).id : undefined,

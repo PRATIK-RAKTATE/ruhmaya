@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { disposableMongo } from './recording-database.mjs';
-import { mkdtemp, readdir, rm, stat, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
@@ -15,6 +15,7 @@ import { createMongoBookingStore } from '../../../server/src/booking/store.ts';
 import { configureRuhmaya } from '../../../server/test/fixtures/ruhmaya-deployment.mjs';
 import { createRuhmayaApp } from '../../../server/src/ruhmaya/app.ts';
 import { openRecordingStorage } from '../../../server/src/recordings/storage.ts';
+import { memoryBucket } from '../../../server/src/storage/bucket.ts';
 import { hashStaffPassword } from '../../../server/src/ruhmaya/staff.ts';
 import { installSyntheticMedia, inspectDownload } from './recorder-media.mjs';
 
@@ -26,6 +27,15 @@ after(async () => { await browser?.close(); await mongo?.close(); });
 
 async function recorder(t, env = {}, booked = false, workspace = false) {
   const dir = await mkdtemp(join(tmpdir(), '.ruhmaya-recorder-files-'));
+  // Recordings are stored in this bucket. `dir` only holds copies for ffprobe.
+  const files = memoryBucket();
+  const stored = () => [...files.recordings.objects.keys()].sort();
+  const object = key => files.recordings.objects.get(key).bytes;
+  const copyOut = async key => {
+    const path = join(dir, key.split('/').at(-1));
+    await writeFile(path, object(key));
+    return path;
+  };
   const db = mongo.client.db('test_' + randomUUID());
   const appDb = booked ? mongo.client.db(db.databaseName + '_app') : undefined;
   const meet = { active: true, attendees: ['client', 'instructor'], delayMs: 0, unavailable: false };
@@ -91,11 +101,11 @@ async function recorder(t, env = {}, booked = false, workspace = false) {
       calendar: { event: 'ready', meet: 'ready', joinUrl: 'https://meet.google.com/aaa-bbbb-ccc' } });
     booking = { ...(await configureRuhmaya({})).booking, store };
   }
-  app = await createRuhmayaApp({ booking, applicationDirectory, clients: { browser: { signInPath: '/client/sign-in' }, actions: ['booking:read'], async authenticate(req) {
+  app = await createRuhmayaApp({ booking, applicationDirectory, files, clients: { browser: { signInPath: '/client/sign-in' }, actions: ['booking:read'], async authenticate(req) {
     if (booked && req.get('Authorization') === 'Fixture client') return { kind: 'client', id: clientId };
   } }, env: {
     ...(booked && { MONGODB_URI: mongo.uri, MONGODB_DATABASE: appDb.databaseName }),
-    RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
+    RUHMAYA_RECORDING_MONGODB_URI: mongo.uri, RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName, ...env,
     NODE_ENV: workspace ? 'production' : 'development', BRAINER_MODE: workspace ? 'production' : 'memory', RUHMAYA_ORIGIN: origin,
     RUHMAYA_STAFF_ACCOUNTS: JSON.stringify(['owner', 'instructor'].map(id => ({ id, username: id, role: id, passwordHash }))),
     RUHMAYA_MEET_CLIENT_ID: 'fixture', RUHMAYA_MEET_CLIENT_SECRET: 'fixture', RUHMAYA_MEET_REFRESH_TOKEN: 'fixture',
@@ -146,7 +156,7 @@ async function recorder(t, env = {}, booked = false, workspace = false) {
     await status(state, reason);
     if (downloadable) await page.locator(control('storage-status') + '[data-state="' + storageState + '"]').waitFor();
     else {
-      assert.deepEqual(await readdir(dir), []);
+      assert.deepEqual(stored(), []);
       assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
     }
     assert.equal(await page.locator(control('download')).isVisible(), downloadable);
@@ -164,7 +174,7 @@ async function recorder(t, env = {}, booked = false, workspace = false) {
     assert.ok([...states.sources, ...states.outputs].every(state => state === 'ended'));
     assert.ok(states.recorders.every(state => state === 'inactive'));
   };
-  return { purchaseId, meet, page, status, consent, enable, start, stopped, db, appDb, dir, context, origin, backendOrigin: target, clientId, sessionId,
+  return { purchaseId, meet, page, status, consent, enable, start, stopped, db, appDb, dir, files, stored, object, copyOut, context, origin, backendOrigin: target, clientId, sessionId,
     access: app.services.access, async closeApp() { await app.close(); app = undefined; } };
 
 }
@@ -257,7 +267,7 @@ test('meeting ending while waiting for consent releases all sources without crea
 
 for (const departure of ['client leaves', 'both leave and Meet ends']) {
   test('session-bound manual grants start one recording and save it when ' + departure, async t => {
-    const { meet, page, db, dir, context, status, enable, stopped } = await recorder(t);
+    const { meet, page, db, object, context, status, enable, stopped } = await recorder(t);
     await enable();
     await status('waiting', 'both participants’ recording consent');
     await page.getByRole('button', { name: 'Client explicitly agreed' }).click();
@@ -277,7 +287,7 @@ for (const departure of ['client leaves', 'both leave and Meet ends']) {
     assert.equal(row.sessionId, view.sessionId);
     assert.equal(row.storageStatus, 'saved');
     assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 1);
-    assert.deepEqual(await readFile(join(dir, row.relativePath)), mp4);
+    assert.deepEqual(object(row.key), mp4);
   });
 }
 
@@ -321,7 +331,7 @@ test('expired eligibility stops recording during a slow renewal and ignores its 
 });
 
 test('a disk-spooled take saves once with session metadata, private playback, and measured compression', async t => {
-  const { page, start, stopped, dir, db, context, origin, backendOrigin } = await recorder(t);
+  const { page, start, stopped, stored, copyOut, db, context, origin, backendOrigin } = await recorder(t);
   await start();
   await delay(30000);
   const spools = await page.evaluate(async () => {
@@ -339,7 +349,7 @@ test('a disk-spooled take saves once with session metadata, private playback, an
   const collection = db.collection('ruhmaya_recordings');
   const row = await collection.findOne({ _id: id });
   const { sessionId } = await (await context.request.get(consentPath)).json();
-  assert.equal(row.relativePath, sessionId + '_' + id + '.mp4');
+  assert.equal(row.key, 'recordings/' + sessionId + '/' + id + '.mp4');
   assert.equal(row.sessionId, sessionId);
   for (const field of ['clientId', 'instructorId', 'assignmentId']) assert.match(row[field], /^[a-f0-9-]{36}$/);
   assert.equal(row.mimeType, 'video/mp4');
@@ -353,10 +363,8 @@ test('a disk-spooled take saves once with session metadata, private playback, an
   assert.equal(row.sourceChecksum, createHash('sha256').update(bytes).digest('hex'));
   assert.equal(row.size, mp4.length);
   assert.equal(row.checksum, createHash('sha256').update(mp4).digest('hex'));
-  assert.deepEqual(await readdir(dir), [row.relativePath]);
-  const path = join(dir, row.relativePath);
-  assert.equal((await stat(path)).mode & 0o777, 0o600);
-  assert.equal((await stat(dir)).mode & 0o777, 0o700);
+  assert.deepEqual(stored(), [row.key]);
+  const path = await copyOut(row.key);
   assert.deepEqual(await readFile(path), mp4);
   const { inspectWebM, inspectMp4 } = await import('../../../server/src/recordings/media.ts');
   const source = await inspectWebM(sourcePath);
@@ -381,7 +389,7 @@ test('a disk-spooled take saves once with session metadata, private playback, an
   const replay = await context.request.put(href, { data: bytes, headers });
   assert.equal(replay.status(), 200);
   assert.equal(await collection.countDocuments(), 1);
-  assert.deepEqual(await readdir(dir), [row.relativePath]);
+  assert.deepEqual(stored(), [row.key]);
   const stranger = await browser.newContext({ baseURL: origin });
   try {
     assert.equal((await stranger.request.get(href)).status(), 401);
@@ -399,7 +407,7 @@ test('a disk-spooled take saves once with session metadata, private playback, an
 });
 
 test('failed and interrupted uploads leave no partial files and retry saves the same take', async t => {
-  const { page, start, stopped, dir, db, context, origin, backendOrigin } = await recorder(t);
+  const { page, start, stopped, stored, copyOut, db, context, origin, backendOrigin } = await recorder(t);
   let path;
   const pattern = '**/test/recordings/*';
   await page.route(pattern, route => {
@@ -426,9 +434,11 @@ test('failed and interrupted uploads leave no partial files and retry saves the 
   req.on('error', () => {});
   try {
     req.write(Buffer.alloc(4000));
-    await waitUntil(async () => (await readdir(dir)).some(name => name.endsWith('.part')));
+    await delay(500);
   } finally { req.destroy(); }
-  await waitUntil(async () => (await readdir(dir)).length === 0);
+  // An interrupted upload leaves nothing in the bucket.
+  await delay(500);
+  assert.deepEqual(stored(), []);
   assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
   await page.unroute(pattern);
   await page.locator('#retry').click();
@@ -450,20 +460,20 @@ for (const [name, config] of [
   ['free disk reserve', { RUHMAYA_RECORDING_FREE_BYTES: '9000000000000000' }]
 ]) {
   test(name + ' rejects storage, retains the download and cleans the directory', async t => {
-    const { page, start, stopped, dir, db } = await recorder(t, config);
+    const { page, start, stopped, stored, db } = await recorder(t, config);
     await start();
     await delay(1100);
     await page.locator('#stop').click();
     await stopped('stopped', 'Recording stopped', true, 'failed');
     assert.match(await page.locator('#storage-status').innerText(), /insufficient space/);
-    assert.deepEqual(await readdir(dir), []);
+    assert.deepEqual(stored(), []);
     assert.equal(await db.collection('ruhmaya_recordings').countDocuments(), 0);
   });
 }
 
 test('invalid encoder output preserves an authenticated WebM and a restart can finish the pending conversion', async t => {
   // Simulate a process reporting success without producing a valid MP4.
-  const { page, start, stopped, dir, db, closeApp } = await recorder(t, { RUHMAYA_RECORDING_FFMPEG: '/bin/true' });
+  const { page, start, stopped, files, stored, db, closeApp } = await recorder(t, { RUHMAYA_RECORDING_FFMPEG: '/bin/true' });
   await start();
   await delay(1200);
   await page.locator('#stop').click();
@@ -472,7 +482,7 @@ test('invalid encoder output preserves an authenticated WebM and a restart can f
   const fallback = await rows.findOne({});
   assert.equal(fallback.conversionStatus, 'failed');
   assert.equal(fallback.mimeType, 'video/webm');
-  assert.deepEqual(await readdir(dir), [fallback.relativePath]);
+  assert.deepEqual(stored(), [fallback.key]);
   const href = await page.locator('#stored').getAttribute('href');
   const response = await page.request.get(href);
   assert.equal(response.headers()['content-type'], 'video/webm');
@@ -480,14 +490,14 @@ test('invalid encoder output preserves an authenticated WebM and a restart can f
   assert.equal(await page.getByRole('link', { name: 'Download MP4' }).count(), 0);
   await closeApp();
   await rows.updateOne({ _id: fallback._id }, { $set: { retryAt: 0 } });
-  const restarted = await openRecordingStorage({ RUHMAYA_RECORDING_DIR: dir, RUHMAYA_RECORDING_MONGODB_URI: mongo.uri,
-    RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName });
+  const restarted = await openRecordingStorage({ RUHMAYA_RECORDING_MONGODB_URI: mongo.uri,
+    RUHMAYA_RECORDING_MONGODB_DATABASE: db.databaseName }, files.recordings);
   try {
     await waitUntil(async () => (await rows.findOne({ _id: fallback._id })).conversionStatus === 'complete');
     const converted = await restarted.storage.read(fallback._id, fallback.ownerId);
     assert.equal(converted.mimeType, 'video/mp4');
     assert.equal(converted.sourceChecksum, fallback.checksum);
-    assert.deepEqual(await readdir(dir), [converted.relativePath]);
+    assert.deepEqual(stored(), [converted.key]);
   } finally { await restarted.close(); }
 });
 
@@ -550,7 +560,7 @@ test('booked recording requires both verified identities throughout capture and 
 
 
 test('high-motion screen content stays playable and reports actual variable-bitrate consumption', async t => {
-  const { page, start, stopped, dir, db } = await recorder(t);
+  const { page, start, stopped, copyOut, db } = await recorder(t);
   await page.evaluate(() => sessionStorage.setItem('stress-video', '1'));
   await start();
   await delay(8000);
@@ -559,7 +569,7 @@ test('high-motion screen content stays playable and reports actual variable-bitr
   await verifyRecording(page);
   const row = await db.collection('ruhmaya_recordings').findOne({});
   const { inspectMp4 } = await import('../../../server/src/recordings/media.ts');
-  const result = await inspectMp4(join(dir, row.relativePath));
+  const result = await inspectMp4(await copyOut(row.key));
   t.diagnostic(JSON.stringify({ scene: 'full-screen motion', ...result, bytes: row.size,
     projected45MinMB: row.size / result.durationMs * 2700 / 1000 }));
 });

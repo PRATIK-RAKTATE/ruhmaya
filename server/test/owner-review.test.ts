@@ -215,11 +215,16 @@ async function checkRetention(f: Awaited<ReturnType<typeof reviewFixture>>, atte
   const cutoff = saved!.review!.at + 180 * day;
   f.setClock(cutoff - 1);
   await f.booking.runDue();
-  assert.deepEqual((await f.payments.readReceipt('staff', attempt.purchaseId, attempt.attemptId)).bytes, bytes);
+  const stored = await f.payments.readReceipt('staff', attempt.purchaseId, attempt.attemptId);
+  assert.deepEqual(Buffer.concat(await stored.body.toArray()), bytes);
+  const key = (await f.store.get('receipts', fileId))!.key;
+  assert.match(key, new RegExp('^payments/receipts/' + attempt.purchaseId + '/' + fileId + '\\.pdf$'));
+  assert.ok(f.files.objects.has(key));
   f.setClock(cutoff);
   await f.booking.runDue();
   const file = await f.store.get('receipts', fileId);
-  assert.equal(file?.data, undefined);
+  assert.equal(f.files.objects.has(key), false, 'the purge deletes the file from the bucket');
+  assert.equal('data' in file!, false, 'the record never holds file bytes');
   assert.equal(file?.deleteAfter, cutoff);
   assert.equal(file?.deletedAt, cutoff);
   assert.equal(file?.sha256, saved?.receipt?.sha256);

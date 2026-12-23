@@ -1,4 +1,4 @@
-import type { Binary, ClientSession, Db, Filter } from 'mongodb';
+import type { ClientSession, Db, Filter } from 'mongodb';
 import type {
   Appointment, AppointmentView, BookingConfirmation, CalendarSyncState, ExternalCalendarEvent,
   InstructorSchedule, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, ReceiptContentType, Schedule,
@@ -10,7 +10,7 @@ type Collections = {
   payments: PaymentAttempt;
   receipts: {
     _id: string; purchaseId: string; attemptId: string; contentType: ReceiptContentType;
-    size: number; sha256: string; data?: Binary; createdAt: number; deleteAfter?: number; deletedAt?: number;
+    size: number; sha256: string; key: string; createdAt: number; deleteAfter?: number; deletedAt?: number;
   };
   receiptUploads: { _id: string; purchaseId: string; createdAt: number; expiresAt: Date };
   paymentEvents: { _id: string; observation: PaymentObservation };

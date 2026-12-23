@@ -273,8 +273,12 @@ test('eleventh upload in one hour is rejected with 429 even when files are repla
   const secondWorker = createBooking(f.store, f.dependencies);
   await Promise.all(Array.from({ length: 10 }, (_, index) => index % 2 ? f.upload(attemptId) :
     secondWorker.payments.submitReceipt('alice', f.purchaseId, attemptId, png, 'image/png')));
+  const [record] = await f.store.find('receipts');
   assert.equal((await f.store.find('receipts')).length, 1);
+  assert.deepEqual([...f.files.objects.keys()], [record.key], 'replaced receipt files are deleted');
+  assert.equal('data' in record, false);
   await assert.rejects(f.upload(attemptId), { status: 429, code: 'too_many_uploads' });
+  assert.equal(f.files.objects.size, 1);
   f.setClock(createdAt + 60 * minute);
   await f.upload(attemptId);
 });
@@ -306,6 +310,7 @@ test('receipt uploads reject unrelated, non-manual and already reviewed attempts
   const attempt = (await f.store.get('payments', attemptId))!;
   await f.store.put('payments', { ...attempt, review: { decision: 'reject', by: 'staff', at: createdAt } });
   await assert.rejects(f.upload(attemptId), { status: 409, code: 'receipt_already_reviewed' });
+  assert.equal(f.files.objects.size, 0, 'a failed transaction leaves no file behind');
 });
 
 test('old gateway attempts without method still load and keep working', async () => {
@@ -338,6 +343,7 @@ test('MongoDB commits the receipt and hold extension together or rolls both back
   await assert.rejects(f.upload(attemptId), /Simulated write failure/);
   assert.deepEqual(await f.store.find('receipts'), []);
   assert.deepEqual(await f.store.find('receiptUploads'), []);
+  assert.equal(f.files.objects.size, 0, 'a rolled-back upload leaves no file behind');
   assert.deepEqual(await f.store.find('email'), []);
   assert.equal((await f.store.get('payments', attemptId))?.receipt, undefined);
   const rolledBack = await f.store.get('purchases', f.purchaseId);
@@ -349,8 +355,9 @@ test('MongoDB commits the receipt and hold extension together or rolls both back
   const receipt = (await f.store.get('payments', attemptId))?.receipt;
   assert.ok(receipt);
   const file = await f.store.get('receipts', receipt.fileId);
-  assert.ok(file?.data);
-  assert.deepEqual(Buffer.from(file.data.value()), png);
+  assert.ok(file);
+  assert.equal('data' in file, false);
+  assert.deepEqual(f.files.objects.get(file.key)?.bytes, png);
   assert.equal((await f.store.get('purchases', f.purchaseId))?.expiresAt, createdAt + day);
   assert.equal((await f.store.find('email')).length, 2);
 

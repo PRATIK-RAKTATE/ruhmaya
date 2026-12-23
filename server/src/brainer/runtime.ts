@@ -1,4 +1,6 @@
-import { createBrainerObjectStore, MemoryObjects } from './object-store.js';
+import { openBucket } from '../storage/bucket.js';
+import type { FileStore } from '../storage/bucket.js';
+import { BucketObjects } from './object-store.js';
 import { DemoProvider, demoModels, localConfiguration } from './demo.js';
 import { InferenceEngine } from './inference.js';
 import { Management } from './management.js';
@@ -8,11 +10,13 @@ import { OpenRouter } from './provider.js';
 import { MemoryRepository, MongoRepository } from './repository.js';
 import { CaptureStorage } from './storage.js';
 
-export async function buildRuntime(env: NodeJS.ProcessEnv, management = false) {
+/** `files` is the brainer/ folder of the shared bucket. Without it, the bucket is opened from `env`. */
+export async function buildRuntime(env: NodeJS.ProcessEnv, management = false, files?: FileStore) {
   const memory = env.BRAINER_MODE === 'memory';
   if (env.BRAINER_MODE && !['memory', 'production'].includes(env.BRAINER_MODE)) throw new Error('Invalid BRAINER_MODE');
   if (memory && env.NODE_ENV === 'production') throw new Error('Memory mode is for local development');
-  const objects = memory ? new MemoryObjects() : createBrainerObjectStore(env);
+  const brainerFiles = files ?? openBucket(env)?.brainer;
+  const objects = brainerFiles && new BucketObjects(brainerFiles);
   const usesApplicationMongo = Boolean(env.MONGODB_URI || env.MONGODB_DATABASE);
   const mongoUri = usesApplicationMongo ? env.MONGODB_URI : env.BRAINER_MONGODB_URI;
   const database = usesApplicationMongo ? env.MONGODB_DATABASE || undefined : env.BRAINER_MONGODB_DATABASE || 'brainer';

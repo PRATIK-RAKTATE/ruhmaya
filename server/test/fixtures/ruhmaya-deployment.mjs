@@ -1,5 +1,7 @@
 // Deterministic adapters for the startup smoke test, and the approved booking configuration example.
 
+import { memoryBucket } from '../../src/storage/bucket.ts';
+
 const week = 7 * 24 * 60 * 60 * 1000;
 
 // Session hours (stage plan §6.9): Monday to Friday, sessions start 12:00, 13:00, 14:00, 15:00 and 16:00 IST.
@@ -26,6 +28,8 @@ export async function configureRuhmaya(env) {
     async dispatch() { return { status: 'rejected', code: 'fixture_disabled' }; }
   };
   return {
+    // Production booking needs a file bucket. The smoke test keeps its files in memory instead of R2.
+    files: memoryBucket(),
     booking: {
       now: () => Date.parse('2027-01-04T01:00:00Z'),
       calendar: {

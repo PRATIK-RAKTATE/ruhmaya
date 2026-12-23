@@ -138,7 +138,7 @@ The three SOW modules define what RUHMAYA delivers. The API server, MongoDB, and
 ### 15. R2 Store → Manage files, recordings, and large AI payloads
 
 - **Existing storage module** → Reuse its storage operations, scoped grants, and signed downloads. Add RUHMAYA file metadata and client/session authorisation alongside the features that own those files.
-- **Bucket configuration** → One private R2 bucket per environment can serve RUHMAYA files, recordings, and encrypted Brainer objects. Point `R2_BUCKET` and `R2_BRAINER_BUCKET` at the same bucket and scope retention rules to the relevant prefixes. Production Brainer can run without R2 when payload capture and prompt templates are unused.
+- **Bucket configuration** → One private R2 bucket per environment, set with the four `R2_*` variables, holds every application file in one folder per feature: `brainer/`, `payments/` and `recordings/`. Each feature can reach only its own folder. Production Brainer can run without R2 when payload capture and prompt templates are unused.
 - **File operations** → Provide one backend interface for upload, download, authorised temporary access, and deletion.
 - **File metadata** → Track `fileId`, object key, purpose, owner, related client or session, content type, size, checksum, and retention date.
 - **Private access** → Check the caller’s permissions before issuing a short-lived link. Keep recordings, transcripts, and inference payloads private.
