@@ -290,6 +290,9 @@ body:has(.ruhmaya) {
   --rm-inset: clamp(30px, calc(76.2px - 2vw), 55px);
 }
 body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var(--rm-black); }
+/* Plain pages put their title straight on that black background; their panels stay light. */
+.ruhmaya:has(.rm-header--public) main > .rm-page > .rm-page-title { color: var(--rm-paper); }
+.ruhmaya:has(.rm-header--public) main > .rm-page > .rm-page-title p { color: #c9ced6; }
 
 .rm-contact-bar { background: var(--rm-black); color: var(--rm-paper); border-bottom: 1px solid #2a2a2a; padding-block: 8px; font: 400 13px/22.36px var(--rm-font-ui); }
 .rm-contact-bar-inner { margin-inline: var(--rm-inset); display: flex; align-items: center; justify-content: space-between; gap: 24px; }
