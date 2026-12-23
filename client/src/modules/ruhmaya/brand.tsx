@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { Link, useNavigation } from './navigation.js';
 import { EnquiryForm } from './public-pages.js';
 import { NeuralWaves } from './NeuralWaves.js';
-import { about, contact, faq, home, howWeWork, ourStory, philosophy, whyRuhmaya } from './content/index.js';
+import { about, contact, faq, home, howWeWork, ourStory, philosophy, privacy, terms, whyRuhmaya } from './content/index.js';
+import type { LegalDocument } from './content/legal.js';
 import { paths } from './routes.js';
 import founderPhoto from './assets/founder-snnehaa-johri.webp';
 import './brand.css';
@@ -265,6 +266,37 @@ export function FaqPage() {
     </Section>
     <CtaBand/>
   </div>;
+}
+
+function LegalPage({ document }: { document: LegalDocument }) {
+  const { email } = contact.details;
+  return <div className="rm-brand-page">
+    <PageHero id="legal-title" title={document.title}>
+      <p className="rm-intro">{document.intro}</p>
+    </PageHero>
+    <Section label={document.title}>
+      <div className="rm-narrow rm-legal">
+        <p>{document.updated}</p>
+        {document.sections.map(({ title, paragraphs, items }) => <section key={title}>
+          <h2>{title}</h2>
+          {paragraphs && <Prose paragraphs={paragraphs}/>}
+          {items && <ul>{items.map(item => <li key={item}>{item}</li>)}</ul>}
+        </section>)}
+        <section>
+          <h2>Contact</h2>
+          <p>For questions or requests, email <a href={'mailto:' + email}>{email}</a>.</p>
+        </section>
+      </div>
+    </Section>
+  </div>;
+}
+
+export function PrivacyPage() {
+  return <LegalPage document={privacy}/>;
+}
+
+export function TermsPage() {
+  return <LegalPage document={terms}/>;
 }
 
 export function ContactPage() {

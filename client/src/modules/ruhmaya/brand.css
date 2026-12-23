@@ -141,3 +141,10 @@
   [data-reveal] { animation: none; }
   .rm-card, .rm-card:hover { transform: none; transition: none; }
 }
+
+/* Privacy Policy and Terms of Service. */
+.rm-legal { display: grid; gap: 36px; font: 400 16px/1.72 var(--rm-font); }
+.rm-legal section { display: grid; gap: 14px; }
+.rm-legal h2 { margin: 0; font: 600 22px/1.35 var(--rm-font); }
+.rm-legal ul { margin: 0; padding-left: 22px; display: grid; gap: 8px; list-style: disc; }
+.rm-legal a { color: inherit; text-decoration: underline; }

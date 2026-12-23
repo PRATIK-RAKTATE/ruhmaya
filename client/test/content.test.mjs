@@ -208,5 +208,6 @@ test('robots blocks private paths and sitemap lists only public pages', () => {
   const plannedPaths = Array.from(routeTable.matchAll(/^\| [^|]+ \| `([^`]+)` \|/gm), ([, path]) => path);
   assert.ok(publicPaths.every(path => plannedPaths.includes(path)));
   const urls = Array.from(read('../public/sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g), ([, url]) => url);
-  assert.deepEqual(urls, publicPaths.map(path => `${origin}${path}`));
+  // The legal pages were added after the stage plan.
+  assert.deepEqual(urls, [...publicPaths, paths.privacy, paths.terms].map(path => `${origin}${path}`));
 });
