@@ -11,7 +11,7 @@ import { paths } from './routes.js';
 import { SessionOfferings } from './SessionOfferings.js';
 import { contact, offerings } from './content/index.js';
 import { useSessions } from './session.js';
-import { Action, ActionLink, Field, FieldGroup, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource } from './ui.js';
+import { Action, ActionLink, Field, FieldGroup, Notice, Page, Panel, RequestError, focusValidation, issue, money, useFormAction, useResource, Toast } from './ui.js';
 import type { IntakeAnswer } from './ui.js';
 
 export type Service = {
@@ -132,18 +132,6 @@ function compatibleAnswers(form: IntakeForm, answers: Answers) {
     }
     return valid ? [[question.id, value]] : [];
   }));
-}
-
-function IntakeToast({ message }: { message: string }) {
-  const [visible, setVisible] = useState(true);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(false), 6500);
-    return () => window.clearTimeout(timer);
-  }, []);
-  return visible ? <div className="rm-intake-toast" role="alert">
-    <span>{message}</span>
-    <button type="button" aria-label="Dismiss notification" onClick={() => setVisible(false)}>×</button>
-  </div> : null;
 }
 
 export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true }: {
@@ -402,7 +390,7 @@ export function IntakeFields({ serviceId, onAccepted, schedulingEligible = true 
       <h3>{current.welcome.heading}</h3>
       <p>{current.welcome.body}</p>
     </section>}
-    {toast && <IntakeToast key={step + ':' + validate + ':' + toast} message={toast}/>}
+    {toast && <Toast key={step + ':' + validate + ':' + toast} message={toast}/>}
     {page ? <section key={step} className="rm-intake-section">
       {section && <div className="rm-intake-section-head">
         <h3>{section.title}</h3>

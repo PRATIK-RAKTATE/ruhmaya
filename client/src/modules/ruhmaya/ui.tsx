@@ -162,3 +162,16 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, key: s
   }, [key, revision]);
   return state?.key === key && state.revision === revision ? { ...state, loading: false } : { loading: true, data: undefined, error: undefined };
 }
+
+/** Remount with a new `key` to show the same message again. */
+export function Toast({ message }: { message: string }) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(false), 6500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return visible ? <div className="rm-toast" role="alert">
+    <span>{message}</span>
+    <button type="button" aria-label="Dismiss notification" onClick={() => setVisible(false)}>×</button>
+  </div> : null;
+}

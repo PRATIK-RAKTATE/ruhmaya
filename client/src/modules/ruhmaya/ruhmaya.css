@@ -432,7 +432,7 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
 .rm-intake-wizard .rm-actions button:last-child { margin-left: auto; }
 .rm-intake-wizard .rm-intake-section h3 { color: var(--rm-accent); font-size: .9rem; letter-spacing: .05em; }
 
-.rm-intake-toast {
+.rm-toast {
   position: fixed;
   z-index: 80;
   top: 18px;
@@ -450,7 +450,7 @@ body:has(.rm-header--public), .ruhmaya:has(.rm-header--public) { background: var
   box-shadow: 0 10px 36px #0006;
   font: 500 15px/1.5 var(--rm-font-ui);
 }
-.rm-intake-toast button {
+.rm-toast button {
   margin-left: auto;
   border: none;
   color: inherit;
