@@ -86,6 +86,7 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
     instructor: clientId => host.access.assignedInstructor(clientId),
     isInstructor: options.isInstructor,
     approvedEmail: options.approvedEmail,
+    clientNumber: clientId => host.access.clientNumber(clientId),
     async staffLinks(principal, target) {
       const extra = await options.staffLinks?.(principal, target);
       let intake;

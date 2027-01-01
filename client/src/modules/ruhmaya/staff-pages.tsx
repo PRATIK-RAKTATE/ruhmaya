@@ -10,7 +10,8 @@ import { useSessions } from './session.js';
 import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, formatStatus, issue, useFormAction, useResource } from './ui.js';
 import './payment-settings.css';
 
-export const clientIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+/** RUHCL0001, or the client ID used by older links. */
+export const clientReference = /^(?:RUHCL\d{4,9}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
 
 export function SignInPage({ search }: PageProps) {
   const navigation = useNavigation();

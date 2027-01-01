@@ -6,7 +6,7 @@ import { paths } from './routes.js';
 import type { PageProps } from './routes.js';
 import { useSessions } from './session.js';
 import { invalidateThreadAssignment } from './thread-events.js';
-import { clientIdPattern } from './staff-pages.js';
+import { clientReference } from './staff-pages.js';
 import { Action, ActionLink, Facts, Field, Notice, Page, Panel, RequestError, dateTime, formatIntakeAnswer, formatStatus, issue, money, useFormAction, useResource } from './ui.js';
 import type { IntakeAnswer } from './ui.js';
 
@@ -22,7 +22,7 @@ type Session = {
   recordings: { recordingId: string; status: string }[];
 };
 type History = {
-  clientId: string; instructorId?: string | null;
+  clientId: string; clientNumber?: string; instructorId?: string | null;
   intake: { intakeId: string; serviceId: string; acceptedAt: number; formVersion?: string; answers?: Record<string, IntakeAnswer> }[];
   sessions: Session[];
   payments: { purchaseId: string; paymentId: string; amountMinor: number; currency: string; status: string }[];
@@ -161,7 +161,7 @@ function HistoryView({ clientId, audience, canAssign }: { clientId: string; audi
       </> : history && <>
         {notice && <Notice tone="success">{notice}</Notice>}
         <div className="rm-row">
-          {audience === 'owner' && <p className="rm-muted">Client {history.clientId}</p>}
+          {audience === 'owner' && <p className="rm-muted">Client {history.clientNumber ?? history.clientId}</p>}
           {audience === 'client' && navigation.available(paths.clientAssistant) &&
             <ActionLink href={paths.clientAssistant} tone="secondary">Open client assistant</ActionLink>}
           {thread && navigation.available(thread) && <ActionLink href={thread} tone="secondary">Open private messages</ActionLink>}
@@ -187,7 +187,7 @@ function HistoryView({ clientId, audience, canAssign }: { clientId: string; audi
 export function StaffHistoryPage({ params }: PageProps) {
   const { staff } = useSessions();
   if (staff.status !== 'ready') return null;
-  if (!clientIdPattern.test(params.clientId)) return <Page title="Client history" back={{ href: paths.staff, label: 'Staff workspace' }}>
+  if (!clientReference.test(params.clientId)) return <Page title="Client history" back={{ href: paths.staff, label: 'Staff workspace' }}>
     <Notice tone="error">The client reference is invalid.</Notice>
   </Page>;
   return <HistoryView clientId={params.clientId} audience="owner" canAssign={staff.account.role === 'owner'}/>;

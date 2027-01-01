@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { scopedKey } from '../brainer/security.js';
 import { actorOf } from './access.js';
 import type { Access, Principal } from './access.js';
+import { clientNumber } from './access.js';
 import type { Chat } from './chat.js';
 import type { OfferId } from './catalogue.js';
 import { forbidden, id, missing, text } from './http.js';
@@ -101,6 +102,7 @@ export class UserContext {
     }).sort((a, b) => (a.startsAt ?? '9999').localeCompare(b.startsAt ?? '9999') || a.sessionId.localeCompare(b.sessionId));
     return {
       clientId, intake, sessions, thread,
+      ...(staff && { clientNumber: clientNumber(record) }),
       ...(actor.kind === 'staff' && actor.role === 'owner' && { instructorId: record.instructorId }),
       payments: (payments ?? []).filter(payment => payment.clientId === clientId && purchases.has(payment.purchaseId))
         .map(({ purchaseId, paymentId, amountMinor, currency, status }) => ({ purchaseId, paymentId, amountMinor, currency, status })),

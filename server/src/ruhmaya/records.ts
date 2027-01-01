@@ -1,5 +1,5 @@
 import { MongoServerError } from 'mongodb';
-import type { Collection, Db, Document, Filter, IndexDescription, OptionalUnlessRequiredId } from 'mongodb';
+import type { ClientSession, Collection, Db, Document, Filter, IndexDescription, OptionalUnlessRequiredId } from 'mongodb';
 
 export interface RecordBase {
   _id: string;
@@ -21,6 +21,7 @@ const live = (record: RecordBase) => !record.expiresAt || record.expiresAt.getTi
 
 export class Records {
   private readonly indexes: Promise<unknown>[] = [];
+  private readonly counters = new Map<string, number>();
 
   constructor(readonly db?: Db) {}
 
@@ -33,6 +34,18 @@ export class Records {
 
   async ready() {
     await Promise.all(this.indexes);
+  }
+
+  /** Reserves consecutive numbers that are never handed out again, and returns the first. */
+  async reserve(counter: string, count = 1, session?: ClientSession) {
+    if (!this.db) {
+      const last = (this.counters.get(counter) ?? 0) + count;
+      this.counters.set(counter, last);
+      return last - count + 1;
+    }
+    const saved = await this.db.collection<{ _id: string; last: number }>('ruhmaya_counters')
+      .findOneAndUpdate({ _id: counter }, { $inc: { last: count } }, { upsert: true, returnDocument: 'after', session });
+    return saved!.last - count + 1;
   }
 
   private mongoTable<T extends RecordBase>(collection: Collection<T>): RecordTable<T> {

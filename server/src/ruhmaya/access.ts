@@ -16,7 +16,12 @@ export type Principal = DirectPrincipal | { kind: 'delegated'; actor: DirectPrin
 interface ClientRecord extends RecordBase {
   assignmentId: string | null;
   instructorId: string | null;
+  /** Shown to staff as RUHCL0001. Missing only on a client added by an older build since the last start. */
+  number?: number;
 }
+
+export const clientNumber = (record: Pick<ClientRecord, 'number'>) =>
+  record.number === undefined ? undefined : 'RUHCL' + String(record.number).padStart(4, '0');
 
 export function actorOf(principal: Principal): DirectPrincipal {
   return principal.kind === 'delegated' ? principal.actor : principal;
@@ -25,14 +30,50 @@ export function actorOf(principal: Principal): DirectPrincipal {
 export class Access {
   private readonly clients;
 
-  constructor(records: Records, private readonly clientActions: readonly Action[] = []) {
-    this.clients = records.table<ClientRecord>('clients');
+  constructor(private readonly records: Records, private readonly clientActions: readonly Action[] = []) {
+    this.clients = records.table<ClientRecord>('clients', [
+      // Partial, so an older build can still add clients without a number.
+      { key: { number: 1 }, unique: true, partialFilterExpression: { number: { $exists: true } } }
+    ]);
+  }
+
+  /** Numbers the clients that have none, oldest first. Run before this process accepts requests. */
+  async initialize() {
+    const { db } = this.records;
+    if (!db) return;
+    const clients = db.collection<ClientRecord>('ruhmaya_clients');
+    const unnumbered = { number: { $exists: false } };
+    if (!await clients.findOne(unnumbered)) return;
+    // Processes that start together all write the same records, so one commits and the others retry and find none left.
+    await db.client.withSession(session => session.withTransaction(async () => {
+      const rows = await clients.find(unnumbered, { session, projection: { _id: 1 } }).sort({ createdAt: 1, _id: 1 }).toArray();
+      if (!rows.length) return;
+      const first = await this.records.reserve('clients', rows.length, session);
+      await clients.bulkWrite(rows.map(({ _id }, index) => ({
+        updateOne: { filter: { _id }, update: { $set: { number: first + index } } }
+      })), { session });
+    }));
   }
 
   async registerClient(clientId: string = randomUUID()) {
     uuid.parse(clientId);
-    await this.clients.insert({ _id: clientId, createdAt: Date.now(), instructorId: null, assignmentId: null });
+    if (!await this.clients.get(clientId)) {
+      const number = await this.records.reserve('clients');
+      await this.clients.insert({ _id: clientId, createdAt: Date.now(), instructorId: null, assignmentId: null, number });
+    }
     return clientId;
+  }
+
+  /** Accepts RUHCL0001 in place of a client ID. An unused number becomes an unused ID, so both get the same answer. */
+  async resolveClient(value: string) {
+    const number = /^RUHCL(\d{4,9})$/i.exec(value)?.[1];
+    if (!number) return uuid.parse(value);
+    return (await this.clients.list({ number: Number(number) }, undefined, 1))[0]?._id ?? randomUUID();
+  }
+
+  async clientNumber(clientId: string) {
+    const record = await this.clients.get(clientId);
+    return record ? clientNumber(record) : undefined;
   }
 
   async assignedInstructor(clientId: string) {

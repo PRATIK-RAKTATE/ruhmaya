@@ -185,7 +185,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     };
     try {
       await records.ready();
-      await Promise.all([catalogue.initialize(), submissions.initialize(), business.initialize()]);
+      await Promise.all([access.initialize(), catalogue.initialize(), submissions.initialize(), business.initialize()]);
     } catch (error) {
       throw new Error('Could not initialize RUHMAYA records', { cause: error });
     }
@@ -358,6 +358,10 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
 
     const owner = express.Router();
     owner.use(privateResponse, sameOrigin, staffOnly);
+    owner.param('clientId', async (req, _res, next, value: string) => {
+      req.params.clientId = await access.resolveClient(value);
+      next();
+    });
     owner.get('/services', async (req, res) => {
       await access.require(services.principal(req), 'service:edit');
       res.json(await catalogue.list());

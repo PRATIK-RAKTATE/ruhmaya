@@ -294,7 +294,10 @@ export class Submissions {
     const record = await this.get(kind, submissionId);
     if (!record) throw missing();
     const policy = kind === 'intake' ? this.policy.intakeRetention : this.policy.enquiryRetention;
-    return { ...await this.view(record), canDelete: policy?.ownerDeletion === true };
+    return {
+      ...await this.view(record), canDelete: policy?.ownerDeletion === true,
+      ...('clientId' in record && { clientNumber: await this.access.clientNumber(record.clientId) })
+    };
   }
 
   async intakeForHistory(principal: Principal, clientId: string) {
