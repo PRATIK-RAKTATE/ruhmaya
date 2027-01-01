@@ -194,6 +194,46 @@ test('confirmed, closed and all filters reflect the current sessions', async () 
   assert.equal((await f.booking.staffList('staff', undefined, 'all')).items.length, 2);
 });
 
+test('the staff agenda shows confirmed and pending appointments in the range and leaves out cancelled and expired ones', async () => {
+  const f = await reviewFixture();
+  const at = (hours: number) => start + hours * 60 * minute;
+  const confirmed = await f.receipt('alice', [at(0)]);
+  const cancelled = await f.receipt('alice', [at(1)]);
+  for (const attempt of [confirmed, cancelled]) await f.review(attempt);
+  await f.work();
+  await f.booking.cancel('staff', (await f.booking.staff('staff', cancelled.purchaseId)).sessions[0].sessionId);
+  const toVerify = await f.receipt('bob', [at(2)]);
+  const unpaid = await f.booking.create('bob', { requestKey: 'agenda', serviceId: 'clarity', starts: [at(3)] });
+  const agenda = (from: number, to: number) => f.booking.staffAgenda('staff', { start: from, end: to });
+
+  const { zone, hours, items } = await agenda(at(0), at(8));
+  assert.ok(zone && hours.length);
+  assert.deepEqual(items.map(item => [item.purchaseId, item.start, item.status]), [
+    [confirmed.purchaseId, iso(at(0)), 'confirmed'],
+    [toVerify.purchaseId, iso(at(2)), 'to_verify'],
+    [unpaid.purchaseId, iso(at(3)), 'awaiting_payment'],
+  ]);
+  assert.deepEqual((await agenda(at(2), at(3))).items.map(item => item.purchaseId), [toVerify.purchaseId]);
+  f.setClock(Date.parse(unpaid.expiresAt));
+  assert.ok(!(await agenda(at(0), at(8))).items.some(item => item.purchaseId === unpaid.purchaseId));
+  await assert.rejects(agenda(at(1), at(0)), { status: 422, code: 'invalid_availability_range' });
+  await assert.rejects(agenda(start, start + 32 * day), { status: 422, code: 'invalid_availability_range' });
+});
+
+test('the staff agenda is for staff, and an instructor sees only assigned clients', async t => {
+  const f = await mountedReceipt(t);
+  const path = '/api/booking/staff/agenda?' + new URLSearchParams({ from: iso(start - day), to: iso(start + day) });
+  const instructor = await f.signIn('instructor');
+  const seen = async (headers: HeadersInit) => (await (await f.request(path, 'GET', headers)).json())
+    .items.map((item: { purchaseId: string }) => item.purchaseId);
+  assert.equal((await f.request(path, 'GET', f.client)).status, 403);
+  assert.equal((await f.request(path, 'GET', {})).status, 401);
+  assert.deepEqual(await seen(f.owner), [f.purchaseId]);
+  assert.deepEqual(await seen(instructor), []);
+  await f.app.services.access.assign({ kind: 'staff', role: 'owner', id: 'owner' }, f.client['x-test-client'], 'instructor');
+  assert.deepEqual(await seen(instructor), [f.purchaseId]);
+});
+
 test('same receipt hash on two purchases is flagged as a duplicate', async () => {
   const f = await reviewFixture();
   const first = await f.receipt();

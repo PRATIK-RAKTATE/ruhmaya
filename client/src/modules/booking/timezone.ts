@@ -18,6 +18,14 @@ export function formatZonedInput(ms: number, zone: string) {
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
 }
 
+/** Minutes since midnight on `date` in the zone, held to 0 or 1440 when the instant falls on an earlier or later date. */
+export function minuteOn(date: string, ms: number, zone: string) {
+  const [day, time] = formatZonedInput(ms, zone).split('T');
+  if (day !== date) return day < date ? 0 : 1440;
+  const [hour, minute] = time.split(':').map(Number);
+  return hour * 60 + minute;
+}
+
 export function parseZonedInput(value: string, zone: string, edge: 'start' | 'end' = 'start') {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) return NaN;
