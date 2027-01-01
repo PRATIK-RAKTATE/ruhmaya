@@ -1,7 +1,8 @@
 import type { ClientSession, Db, Filter } from 'mongodb';
 import type {
   Appointment, AppointmentView, BookingConfirmation, CalendarSyncState, ExternalCalendarEvent,
-  InstructorSchedule, MailRecord, MailReceipt, PaymentAttempt, PaymentObservation, Purchase, ReceiptContentType, Schedule,
+  InstructorSchedule, MailRecord, MailReceipt, NotificationRecord, PaymentAttempt, PaymentObservation, Purchase, PushDevice, PushJob,
+  ReceiptContentType, Schedule,
 } from './contracts.js';
 
 type Collections = {
@@ -22,11 +23,14 @@ type Collections = {
   instructorSchedules: InstructorSchedule;
   calendarEvents: ExternalCalendarEvent;
   calendarSync: CalendarSyncState;
+  notifications: NotificationRecord;
+  pushDevices: PushDevice;
+  pushJobs: PushJob;
 };
 
 export type Collection = keyof Collections;
 export type BookingQuery = Record<string, string | number | boolean | {
-  $gt?: string | number; $gte?: string | number; $lt?: number; $lte?: number; $ne?: string; $in?: string[]; $exists?: boolean;
+  $gt?: string | number; $gte?: string | number; $lt?: string | number; $lte?: number; $ne?: string; $in?: string[]; $exists?: boolean;
 }>;
 type FindOptions = { sort?: Record<string, 1 | -1>; limit?: number; projection?: Record<string, 0> };
 
@@ -34,7 +38,7 @@ export interface BookingData {
   get<K extends Collection>(name: K, id: string): Promise<Collections[K] | undefined>;
   find<K extends Collection>(name: K, query?: BookingQuery, options?: FindOptions): Promise<Collections[K][]>;
   put<K extends Collection>(name: K, record: Collections[K]): Promise<void>;
-  remove?<K extends Collection>(name: K, id: string): Promise<void>;
+  remove<K extends Collection>(name: K, id: string): Promise<void>;
 }
 
 export interface BookingStore extends BookingData {
@@ -84,7 +88,7 @@ export async function nextPurchaseNumber(data: BookingData) {
 /** Use the shared application database and its client. The caller owns connection shutdown. */
 export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
   const mutex = db.collection<{ _id: string; version: number }>('ruhmaya_booking_mutex');
-  const indexes: { name: Collection; keys: Record<string, 1>; unique?: boolean; partial?: Record<string, { $exists: true }>; expireAfterSeconds?: number }[] = [
+  const indexes: { name: Collection; keys: Record<string, 1 | -1>; unique?: boolean; partial?: Record<string, { $exists: true }>; expireAfterSeconds?: number }[] = [
     { name: 'purchases', keys: { 'buyer.ownerId': 1, requestKey: 1 }, unique: true },
     { name: 'purchases', keys: { 'buyer.clientId': 1, _id: 1 } },
     // Partial, so an older build can still insert purchases without a number.
@@ -112,6 +116,13 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'calendarEvents', keys: { status: 1, transparency: 1, start: 1, end: 1 } },
     { name: 'calendarEvents', keys: { sessionId: 1 } },
     { name: 'calendarEvents', keys: { instructorId: 1, status: 1, start: 1, end: 1 } },
+    { name: 'notifications', keys: { createdAt: -1, _id: -1 } },
+    { name: 'notifications', keys: { expiresAt: 1 }, expireAfterSeconds: 0 },
+    { name: 'pushDevices', keys: { accountId: 1, seenAt: -1 } },
+    { name: 'pushDevices', keys: { expiresAt: 1 }, expireAfterSeconds: 0 },
+    { name: 'pushJobs', keys: { status: 1, dueAt: 1 } },
+    { name: 'pushJobs', keys: { deviceId: 1, status: 1 } },
+    { name: 'pushJobs', keys: { expiresAt: 1 }, expireAfterSeconds: 0 },
   ];
   await Promise.all(indexes.map(({ name, keys, unique, partial, expireAfterSeconds }) =>
     db.collection(collectionName(name)).createIndex(keys, {

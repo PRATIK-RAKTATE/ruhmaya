@@ -63,6 +63,18 @@ If a paid appointment's meeting link is missing, open the staff purchase respons
 
 Aladin reads permission-filtered `UserContext.read` and resolves the live staff assignment before acting on a session. Each feature supplies its source projection by `clientId` and `sessionId` through `RuhmayaFeature.history`. Payment, booking and summary changes appear from their owners on the next history read. Keep staff-only fields inside the source and explicitly approve client-visible summaries or follow-ups. For delegated operations, construct a trusted `Principal` from the verified actor with exact action and target grants. Public requests supply no principals or grants. Reflection Room entries have no submission endpoint and are excluded from the catalogue, intake, history, and assistant contracts.
 
+## Owner notifications
+
+Owners see new forms, enquiries, receipts, confirmed bookings and reminder results in the bell on staff pages. Push also needs `RUHMAYA_PUSH_PUBLIC_KEY` and `RUHMAYA_PUSH_PRIVATE_KEY`, and HTTPS.
+
+1. Run `npx web-push generate-vapid-keys` once and keep the private key secret. Use separate keys for staging and production.
+2. Set both values and restart the server. A missing half or a mismatched pair stops startup.
+3. Sign in as the owner on each device, select **Turn on notifications**, then **Send a test** in the bell. On iPhone and iPad, add the site to the Home Screen first and sign in from the new icon.
+
+Signing out turns push off on that device. Changing the owner's password turns it off on every device until the owner signs in there again. Replacing the keys means turning it on again on each device. A `ruhmaya_push_rejected` warning with status 401 or 403 usually means the keys changed.
+
+Notifications and devices are deleted after 90 days, and push jobs after 7. A device's 90 days restart whenever an owner page is opened on it.
+
 ## Link a participant's Google account
 
 Authenticated clients can select **Link Google Account** on **Your history** (`/client/history`). Assigned or unassigned instructors can do this in **Staff workspace** (`/staff`). The mapping belongs to the signed-in RUHMAYA account. An existing mapping is immutable through the web application. Booked recording uses this verified account when checking attendance.

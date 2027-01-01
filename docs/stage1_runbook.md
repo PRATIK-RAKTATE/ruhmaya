@@ -26,6 +26,7 @@ Use a staging HTTPS origin, a staging MongoDB replica set, the staging Google Ca
 | `RUHMAYA_CALENDAR_CLIENT_ID`, `RUHMAYA_CALENDAR_CLIENT_SECRET`, `RUHMAYA_CALENDAR_REFRESH_TOKEN` | Organizer OAuth credentials | Use the organizer’s Calendar OAuth grant when the module uses the built-in Calendar adapter. |
 | `RUHMAYA_TRUST_PROXY` | `1` | Number of reverse proxies in front of the server. Without it, every visitor shares the proxy's address and ten wrong staff passwords lock out everyone. |
 | `RUHMAYA_MAIL_FROM` | `RUHMAYA <ruhmaya.life@gmail.com>` | Sends booking emails through Gmail as the organizer. The refresh token above must also grant `gmail.send`. |
+| `RUHMAYA_PUSH_PUBLIC_KEY`, `RUHMAYA_PUSH_PRIVATE_KEY` | Output of `npx web-push generate-vapid-keys` | Push notifications on the owner’s devices. Set both or neither. Without them, notifications appear only in the bell. |
 | `RUHMAYA_SUBMISSION_POLICY` | `{"intakeRetention":{"days":30,"ownerDeletion":true}}` | Enable Client Onboarding Form submissions with an approved retention policy. |
 
 In the deployment module, set the following values in `booking.policy`. Keep the existing policy’s eligibility and change rules.

@@ -50,7 +50,6 @@ export async function storeReceipt(data: BookingData, attempt: PaymentAttempt, s
   await data.put('receiptUploads', { _id: fileId, purchaseId, createdAt: uploadedAt, expiresAt: new Date(uploadedAt + hour) });
   let replaced: string | undefined;
   if (attempt.receipt) {
-    if (!data.remove) throw new BookingError(503, 'receipt_storage_unavailable');
     replaced = (await data.get('receipts', attempt.receipt.fileId))?.key;
     await data.remove('receipts', attempt.receipt.fileId);
   }

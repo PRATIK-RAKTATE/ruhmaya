@@ -1,6 +1,6 @@
 # Owner notifications with sound
 
-Status: plan, not yet built. Written 2027-01-01.
+Status: built 2027-01-01. Setup is in [Backend operations](backend-operations.md#owner-notifications). A test push was checked in Chrome on Linux. Firefox, Android, macOS, iPhone and iPad still need checking on real devices.
 
 Code references are to `main` at `228c6e4`. Line numbers will move.
 

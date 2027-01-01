@@ -1,5 +1,6 @@
 import { validContact } from './contact-validation.js';
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { IndexDescription } from 'mongodb';
 import { z } from 'zod';
 import { logger } from '../brainer/observe.js';
 import { digest, sameDigest } from '../brainer/security.js';
@@ -118,8 +119,15 @@ export interface SubmissionEmail {
   status(notificationId: string): Promise<{ state: DeliveryState; code?: string } | undefined>;
 }
 
+/** Tells the owner about a submission. Recording the same one again changes nothing. */
+export interface SubmissionNotices {
+  record(kind: SubmissionKind, submissionId: string, programme?: ProgrammeId): Promise<void>;
+}
+
 interface Submission extends RecordBase {
   kind: SubmissionKind;
+  /** True until the owner's notification is recorded. Absent on submissions from before notifications. */
+  noticePending?: boolean;
   delivery: { state: DeliveryState; code?: string };
 }
 const enquiryText = (field: EnquiryTextField) => z.transform((input, ctx) => {
@@ -147,6 +155,7 @@ const intakeInput = z.strictObject({
   answers: z.record(id, z.unknown())
 });
 const dayMs = 86_400_000;
+const pendingNotices = { key: { noticePending: 1, createdAt: -1, _id: -1 }, partialFilterExpression: { noticePending: true } } satisfies IndexDescription;
 const notificationId = (record: Submission) => record.kind + ':' + record._id;
 const matchesReceipt = (record: Intake, token: string) =>
   /^[a-f0-9]{64}$/.test(token) && sameDigest(digest(token), record.receiptDigest);
@@ -159,10 +168,11 @@ export class Submissions {
     private readonly records: Records,
     private readonly access: Access,
     private readonly policy: SubmissionPolicy,
-    private readonly mail: () => SubmissionEmail | undefined
+    private readonly mail: () => SubmissionEmail | undefined,
+    private readonly notices: () => SubmissionNotices | undefined = () => undefined
   ) {
-    this.intakes = records.table<Intake>('intakes', [ttl, recent, { key: { clientId: 1, createdAt: -1, _id: -1 } }]);
-    this.enquiries = records.table<Enquiry>('enquiries', [ttl, recent]);
+    this.intakes = records.table<Intake>('intakes', [ttl, recent, pendingNotices, { key: { clientId: 1, createdAt: -1, _id: -1 } }]);
+    this.enquiries = records.table<Enquiry>('enquiries', [ttl, recent, pendingNotices]);
   }
 
   async initialize() {
@@ -231,7 +241,7 @@ export class Submissions {
       claimableReceipt: actor?.kind !== 'client'
     };
     await this.intakes.insert(record);
-    await this.notify(this.intakes, record);
+    await Promise.all([this.notify(this.intakes, record), this.recordNotice(this.intakes, record)]);
     return { intakeId: record._id, serviceId: record.serviceId, receiptToken, status: 'accepted' as const };
   }
 
@@ -276,7 +286,7 @@ export class Submissions {
   async acceptEnquiry(body: unknown) {
     const record: Enquiry = { ...this.newRecord('enquiry', this.policy.enquiryRetention), ...enquiryInput.parse(body) };
     await this.enquiries.insert(record);
-    await this.notify(this.enquiries, record);
+    await Promise.all([this.notify(this.enquiries, record), this.recordNotice(this.enquiries, record)]);
     return { enquiryId: record._id, status: 'accepted' as const };
   }
 
@@ -342,6 +352,7 @@ export class Submissions {
     const createdAt = Date.now();
     return {
       _id: randomUUID(), createdAt, kind, delivery: { state: 'pending' },
+      ...(this.notices() && { noticePending: true }),
       ...(retention && { expiresAt: new Date(createdAt + retention.days * dayMs) })
     };
   }
@@ -355,9 +366,27 @@ export class Submissions {
   }
 
   private async view(record: Enquiry | Intake | Submission) {
-    const { receiptDigest: _credential, claimableReceipt: _claimable, ...safeRecord } =
+    const { receiptDigest: _credential, claimableReceipt: _claimable, noticePending: _notice, ...safeRecord } =
       record as typeof record & Partial<Pick<Intake, 'receiptDigest' | 'claimableReceipt'>>;
     return { ...safeRecord, delivery: await this.delivery(record) };
+  }
+
+  /** Records the notifications that a stopped server left unfinished. */
+  async sweepNotices() {
+    if (!this.notices()) return;
+    for (const record of await this.intakes.list({ noticePending: true })) await this.recordNotice(this.intakes, record);
+    for (const record of await this.enquiries.list({ noticePending: true })) await this.recordNotice(this.enquiries, record);
+  }
+
+  /** The submission is already saved, so a failure here is left for the sweep. */
+  private async recordNotice<T extends Submission>(table: RecordTable<T>, record: T & { serviceId?: ProgrammeId }) {
+    if (!record.noticePending) return;
+    try {
+      await this.notices()?.record(record.kind, record._id, record.serviceId);
+      await table.update(record._id, { noticePending: false } as Partial<Omit<T, keyof RecordBase>>);
+    } catch {
+      logger.warn({ event: 'ruhmaya_submission_notice_failed', kind: record.kind });
+    }
   }
 
   private async notify<T extends Submission>(table: RecordTable<T>, record: T) {
