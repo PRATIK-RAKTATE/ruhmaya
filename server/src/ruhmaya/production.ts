@@ -21,8 +21,10 @@ export const bookingPolicy: BookingPolicy = {
   // Self Discovery: four sessions, each exactly one week after the previous one.
   programme: ({ operation, proposed }) => operation !== 'create' ||
     proposed.every((session, index) => session.start - proposed[0].start === index * week),
-  // Only a paid booking whose time was lost can move. Reschedule and cancel wait for the cancellation policy (D10).
-  change: ({ operation }) => operation === 'resolve'
+  // The owner can move a paid booking whose time was lost, and cancel a confirmed session before it starts.
+  // Rescheduling and client cancellation wait for the cancellation policy (D10).
+  change: ({ operation, session, now, byOwner }) => operation === 'resolve' ||
+    (operation === 'cancel' && byOwner && session?.status === 'confirmed' && session.start > now)
 };
 
 /** `RUHMAYA_DEPLOYMENT_MODULE` for production: client accounts and booking, on the Calendar account's Gmail. */

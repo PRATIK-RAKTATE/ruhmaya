@@ -45,12 +45,12 @@ export function MyBookings() {
       {items.map(item => {
         const stage = stageOf(item);
         return <article className="booking-panel booking-stack" key={item.purchaseId}>
-          <header className="booking-row"><h2>{item.service.name}</h2><strong>{money(item.payment.amountMinor, item.payment.currency)}</strong></header>
+          <header className="booking-row"><div><h2>{item.service.name}</h2><small>{item.bookingNumber}</small></div><strong>{money(item.payment.amountMinor, item.payment.currency)}</strong></header>
           <div role="status"><strong className="booking-stage">{stage.label}</strong><p>{stage.detail}</p></div>
           <ol className="booking-my-sessions">{item.sessions.map(session => <li key={session.sessionId}>
             <TimeRange {...session}/> <Status value={session.status}/>
           </li>)}</ol>
-          <div className="booking-actions"><ActionLink href={bookingPaths.result(item.purchaseId)}>{stage.action}</ActionLink></div>
+          <div className="booking-actions"><ActionLink href={bookingPaths.result(item.bookingNumber)}>{stage.action}</ActionLink></div>
         </article>;
       })}
     </div>}

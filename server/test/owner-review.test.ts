@@ -220,6 +220,27 @@ test('the staff agenda shows confirmed and pending appointments in the range and
   await assert.rejects(agenda(start, start + 32 * day), { status: 422, code: 'invalid_availability_range' });
 });
 
+test('the staff agenda reads the store the same number of times for one booking and for many', async () => {
+  const f = await reviewFixture();
+  let reads = 0;
+  for (const method of ['get', 'find', 'snapshot'] as const) {
+    const original = f.store[method].bind(f.store) as (...args: unknown[]) => unknown;
+    Object.assign(f.store, { [method]: (...args: unknown[]) => { reads++; return original(...args); } });
+  }
+  const agenda = async () => {
+    reads = 0;
+    const { items } = await f.booking.staffAgenda('staff', { start, end: start + day });
+    return { numbers: items.map(item => item.bookingNumber), reads };
+  };
+  await f.receipt('alice', [start]);
+  const one = await agenda();
+  assert.deepEqual(one.numbers, ['RUH0001']);
+  for (const hour of [1, 2, 3, 4]) await f.receipt('bob', [start + hour * 60 * minute]);
+  const many = await agenda();
+  assert.deepEqual(many.numbers, ['RUH0001', 'RUH0002', 'RUH0003', 'RUH0004', 'RUH0005']);
+  assert.equal(many.reads, one.reads);
+});
+
 test('the staff agenda is for staff, and an instructor sees only assigned clients', async t => {
   const f = await mountedReceipt(t);
   const path = '/api/booking/staff/agenda?' + new URLSearchParams({ from: iso(start - day), to: iso(start + day) });

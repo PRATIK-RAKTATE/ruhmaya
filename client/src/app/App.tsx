@@ -186,8 +186,7 @@ function Header({ access }: { access: Audience }) {
     ? [{ href: paths.staff, label: 'Workspace' }, { href: paths.ownerBookings, label: 'Bookings' }, ...(staff.account.role === 'owner' ? [
       { href: paths.ownerServices, label: 'Services' }, { href: paths.ownerIntakes, label: 'Onboarding Forms' },
       { href: paths.ownerEnquiries, label: 'Enquiries' },
-      { href: paths.ownerSchedule, label: 'Schedule' }, { href: paths.ownerPaymentSettings, label: 'Payments' },
-      { href: paths.brainer, label: 'Brainer' }
+      { href: paths.ownerSchedule, label: 'Schedule' }, { href: paths.ownerPaymentSettings, label: 'Payments' }
     ] : [])]
     : access === 'client' || client.status === 'ready' ? [
       { href: paths.services, label: 'Services' }, { href: paths.clientBookings, label: 'My bookings' }
@@ -206,7 +205,7 @@ function Header({ access }: { access: Audience }) {
         <Action ref={menu} tone="secondary" className="rm-menu" aria-controls="rm-nav" aria-expanded={open}
           onClick={() => setOpen(value => !value)}>{icon(open ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18')}{open ? 'Close' : 'Menu'}</Action>
         <nav className="rm-nav" id="rm-nav" data-open={open} aria-label={workspace ? 'Staff navigation' : 'Main navigation'}>
-          <div className="rm-nav-links">{options.filter(item => item.href === paths.brainer || navigation.available(item.href)).map(({ href, label }) =>
+          <div className="rm-nav-links">{options.filter(item => navigation.available(item.href)).map(({ href, label }) =>
             <Link key={href} href={href} aria-current={current(href) ? 'page' : undefined}>{label}</Link>)}</div>
           <div className="rm-header-actions">
             {staff.status === 'ready' ? <>

@@ -33,7 +33,7 @@ In the deployment module, set the following values in `booking.policy`. Keep the
 | Policy value | Example | Purpose |
 | --- | --- | --- |
 | `unpaidMinutes` | `30` | Time to upload the first receipt before the unpaid hold expires. |
-| `reviewWindowMinutes` | `1440` | Extend the hold for review when the client uploads a receipt. |
+| `reuploadWindowMinutes` | `1440` | Time the slot stays held for a new receipt after the owner rejects one. A receipt waiting for review holds the slot with no time limit. |
 | `reminderBeforeMinutes` | `[1440, 120]` | Queue a reminder one day and two hours before each session when those times are still ahead. |
 
 1. Provision the owner account, client sign-in, Calendar access, and the mail provider. Use verified client email addresses for notices. Follow the existing adapter setup instructions. [Backend operations](backend-operations.md#booking-and-aladin-integrations)

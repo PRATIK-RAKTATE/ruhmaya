@@ -163,12 +163,12 @@ export function StaffCalendar({ owner, children }: { owner: boolean; children?: 
                 {day.open.map(window => <div className="rm-cal-open" key={window.startMinute} style={place(window.startMinute, window.endMinute)}/>)}
                 {read.data && !day.items.length && <p className="rm-cal-none">No sessions</p>}
                 {day.items.map(item => <Link key={item.sessionId} className="rm-cal-item" data-tone={toneOf(item.status)}
-                  href={bookingPaths.staff(item.purchaseId, item.sessionId)} title={`${item.service} · ${stateLabel(item.status)}`}
+                  href={bookingPaths.staff(item.bookingNumber, item.sessionId)} title={`${item.bookingNumber} · ${item.service} · ${stateLabel(item.status)}`}
                   style={{ ...place(item.from, item.to), '--lane': item.lane, '--lanes': item.lanes } as CSSProperties}>
                   <span className="rm-cal-when">{time.formatRange(new Date(item.start), new Date(item.end))}</span>
                   <strong>{item.service}</strong>
                   <span className="rm-cal-state">{stateLabel(item.status)}</span>
-                  <span className="rm-cal-ref">{item.format === 'online' ? 'Online' : 'In person'} · {item.reference}</span>
+                  <span className="rm-cal-ref">{item.format === 'online' ? 'Online' : 'In person'} · {item.bookingNumber}</span>
                 </Link>)}
                 {day.date === today && minuteNow >= first * 60 && minuteNow <= last * 60 &&
                   <div className="rm-cal-now" style={place(minuteNow, minuteNow)} aria-hidden="true"/>}

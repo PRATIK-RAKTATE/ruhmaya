@@ -105,7 +105,7 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
       }
       if (notice.onboardingFormPending && kind !== 'meet_ready') {
         const link = new URL(`/onboarding/${encodeURIComponent(notice.programme)}`, config.origin);
-        link.searchParams.set('purchase', notice.purchaseId);
+        link.searchParams.set('purchase', notice.bookingNumber);
         content.push('Please fill your Client Onboarding Form before your first session:', link);
       }
     }
@@ -142,12 +142,12 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
         return render(`New session booking – ${sessionTime(notice.firstSessionStart)}`, [
           'You have a new session booking. Please verify the payment to confirm it.',
           `Client: ${notice.visitorEmail}`, ...details, `First session: ${sessionTime(notice.firstSessionStart)}`, `Amount: ${amount}`, `Reference: ${notice.reference}`,
-          'View this booking in the Owner Area:', new URL(`/owner/bookings/${encodeURIComponent(notice.purchaseId)}`, config.origin),
+          'View this booking in the Owner Area:', new URL(`/owner/bookings/${encodeURIComponent(notice.bookingNumber)}`, config.origin),
         ]);
       case 'payment_rejected':
         return render('Action needed for your RUHMAYA booking', [
           `Reason: ${notice.reason}`, 'Please upload your receipt again:',
-          new URL(`/booking/pay/${encodeURIComponent(notice.purchaseId)}`, config.origin),
+          new URL(`/booking/pay/${encodeURIComponent(notice.bookingNumber)}`, config.origin),
           `Your slot is held until ${clock.format(notice.heldUntil)}.`,
         ]);
     }

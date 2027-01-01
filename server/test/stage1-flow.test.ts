@@ -8,6 +8,7 @@ import type { CalendarInput, Draft } from '../src/booking/index.js';
 import { logger } from '../src/brainer/observe.js';
 import { memoryBucket } from '../src/storage/bucket.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
+import { bookingPolicy } from '../src/ruhmaya/production.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
 import { iso, memoryStore } from './fixtures/booking.js';
 
@@ -85,11 +86,11 @@ async function fixture(t: TestContext, uri?: string) {
       clientEmail: async client => client.id === clients.get('fixture-client') ? clientEmail : 'other@example.test',
       policy: {
         flow: 'pay_before_confirmation_without_hold',
-        unpaidMinutes: 30, reviewWindowMinutes: 1440, maxPaymentAttempts: 3,
+        unpaidMinutes: 30, reuploadWindowMinutes: 1440, maxPaymentAttempts: 3,
         programme({ operation, proposed }) {
           return operation !== 'create' || proposed.every((session, index) => session.start - proposed[0].start === index * 7 * day);
         },
-        change: () => true,
+        change: bookingPolicy.change,
       },
       calendar: {
         async busy(_range, exclude) { return [...events.values()].filter(event => event.eventId !== exclude); },
@@ -343,7 +344,7 @@ test('skipped form still confirms and shows form pending', async t => {
   const { detail, notices, reminders } = await assertConfirmed(f, purchaseId, [firstSlot]);
   assert.equal(detail.onboardingFormPending, true);
   assert.equal((await f.result(purchaseId)).onboardingFormPending, true);
-  assert([...notices, ...reminders].every(notice => notice.text.includes(`${origin}/onboarding/clarity?purchase=${purchaseId}`)));
+  assert([...notices, ...reminders].every(notice => notice.text.includes(`${origin}/onboarding/clarity?purchase=RUH0001`)));
   await f.attach(purchaseId);
   const next = await json(await f.create('clarity', [firstSlot + 60 * minute]), 201);
   assert.equal(next.onboardingFormPending, false);
@@ -397,12 +398,65 @@ test('the temporary hold releases without closing QR payment', async t => {
   assert(!(await f.availability('clarity')).includes(iso(firstSlot)));
 });
 
-test('late approval needs resolution', async t => {
+test('only the owner can cancel a confirmed session, and only before it starts', async t => {
+  const f = await fixture(t);
+  await f.settings();
+  const { purchaseId, attemptId } = await awaitingReview(f, 'clarity-online');
+  assert.deepEqual((await f.detail(purchaseId)).sessions[0].changes, { cancel: false, reschedule: false });
+  assert((await f.review(purchaseId, attemptId)).ok);
+  await f.drain();
+  const [session] = (await f.detail(purchaseId)).sessions;
+  assert.deepEqual(session.changes, { cancel: true, reschedule: false });
+  assert.deepEqual((await f.result(purchaseId)).sessions[0].changes, { cancel: false, reschedule: false });
+
+  const cancel = (api: string, auth: HeadersInit) => f.write(`${api}/sessions/${session.sessionId}/cancel`, {}, auth);
+  await error(await cancel(bookingApi, f.client), 409, 'appointment_change_not_allowed');
+  assert.equal((await cancel(staffApi, f.client)).ok, false);
+  assert.equal((await cancel(staffApi, await f.signIn('instructor'))).ok, false);
+  assert.equal((await f.result(purchaseId)).sessions[0].status, 'confirmed');
+  assert.equal(f.events.size, 1);
+
+  await json(await cancel(staffApi, f.owner), 200);
+  await f.drain();
+  const cancelled = await f.detail(purchaseId);
+  assert.equal(cancelled.sessions[0].status, 'cancelled');
+  assert.equal(cancelled.payment[0].status, 'successful');
+  assert.equal((await f.result(purchaseId)).sessions[0].joinUrl, undefined);
+  assert.equal(f.events.size, 0);
+  assert.deepEqual(f.mail.filter(sent => sent.subject === 'Your RUHMAYA session will not take place').map(sent => sent.to).sort(),
+    [clientEmail, ownerEmail]);
+  assert((await f.notices(purchaseId, 'reminder')).every(reminder => reminder.status === 'cancelled'));
+  assert((await f.availability('clarity-online')).includes(iso(firstSlot)));
+
+  const next = await awaitingReview(f, 'clarity-online');
+  assert((await f.review(next.purchaseId, next.attemptId)).ok);
+  await f.drain();
+  const [started] = (await f.detail(next.purchaseId)).sessions;
+  await f.advance((firstSlot - initialTime) / minute);
+  assert.equal((await f.detail(next.purchaseId)).sessions[0].changes.cancel, false);
+  await error(await f.write(`${staffApi}/sessions/${started.sessionId}/cancel`, {}, f.owner), 409, 'appointment_change_not_allowed');
+});
+
+test('a slot under review stays with its client and a late approval confirms it', async t => {
   const f = await fixture(t);
   await f.settings();
   const { purchaseId, attemptId } = await awaitingReview(f);
   await f.advance(1441);
+  await error(await f.create('clarity', [firstSlot], f.other), 409, 'slot_unavailable');
+  assert((await f.review(purchaseId, attemptId)).ok);
+  await f.drain();
+  assert.equal((await f.result(purchaseId)).sessions[0].status, 'confirmed');
+  assert.equal(f.calendarCalls.length, 1);
+});
+
+test('approving a receipt uploaded after the slot was taken needs resolution', async t => {
+  const f = await fixture(t);
+  await f.settings();
+  const { purchaseId } = await json(await f.create('clarity'), 201);
+  const { attemptId } = await json(await f.start(purchaseId), 200);
+  await f.advance(30);
   await json(await f.create('clarity', [firstSlot], f.other), 201);
+  await json(await f.upload(purchaseId, attemptId), 200);
   assert((await f.review(purchaseId, attemptId)).ok);
   await f.drain();
   assert.equal((await f.result(purchaseId)).nextAction, 'contact_staff');

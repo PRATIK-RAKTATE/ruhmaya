@@ -24,6 +24,7 @@ async function fixture(store?: BookingStore, withSettings = true) {
   const f = await setup(store);
   Object.assign(f.dependencies.policy, { unpaidMinutes: 30, ownerEmail, paymentNotice });
   f.dependencies.paymentSettings = withSettings ? async () => settings : undefined;
+  f.dependencies.staffActorId = caller => caller === 'staff' ? 'owner' : undefined;
   f.setPrice(120_000);
   const { purchaseId, expiresAt } = await f.booking.create('alice', { serviceId: 'clarity', requestKey: 'manual-payment', starts: [start] });
   const startPayment = (caller: Caller = 'alice') => f.payments.startManual(caller, purchaseId);
@@ -190,24 +191,48 @@ test('re-upload replaces the file and deletes the old one', async () => {
   assert.equal((await f.store.get('receipts', latest.fileId))?.contentType, 'application/pdf');
 });
 
-test('upload extends the hold so the expiry sweep keeps the slot until the review deadline', async () => {
+test('an uploaded receipt holds the slot until the owner approves it, however late', async () => {
   const f = await fixture();
   const { attemptId } = await f.startPayment();
-  const uploadedAt = createdAt + 29 * minute;
-  f.setClock(uploadedAt);
-  const result = await f.upload(attemptId);
-  const deadline = uploadedAt + day;
-  assert.equal(result.expiresAt, iso(deadline));
+  f.setClock(createdAt + 29 * minute);
+  await f.upload(attemptId);
+  // Bookings made before this rule carry a deadline that can pass during review.
+  const deadline = createdAt + 60 * minute;
+  await f.store.put('purchases', { ...(await f.store.get('purchases', f.purchaseId))!, expiresAt: deadline });
   assert.deepEqual((await f.store.get('purchases', f.purchaseId))?.attention, ['receipt_to_verify']);
   const range = { start, end: start + minute };
-  f.setClock(createdAt + 30 * minute);
+  for (const time of [createdAt + 30 * minute, deadline, start - 60 * minute]) {
+    f.setClock(time);
+    await f.booking.runDue();
+    const result = await f.booking.result('alice', f.purchaseId);
+    assert.equal(result.sessions[0].status, 'awaiting_payment');
+    assert.equal(result.nextAction, 'awaiting_verification');
+    assert.equal((await f.booking.availability('bob', 'clarity', range)).slots.length, 0);
+    await assert.rejects(f.purchase('bob'), { code: 'slot_unavailable' });
+  }
+  await f.payments.reviewReceipt('staff', f.purchaseId, attemptId, 'approve');
   await f.booking.runDue();
-  assert.equal((await f.booking.result('alice', f.purchaseId)).sessions[0].status, 'awaiting_payment');
-  assert.equal((await f.booking.availability('bob', 'clarity', range)).slots.length, 0);
+  assert.equal((await f.booking.result('alice', f.purchaseId)).sessions[0].status, 'confirmed');
+});
+
+test('a late rejection holds the slot for a new receipt, then releases it', async () => {
+  const f = await fixture();
+  const { attemptId } = await f.startPayment();
+  await f.upload(attemptId);
+  await f.store.put('purchases', { ...(await f.store.get('purchases', f.purchaseId))!, expiresAt: createdAt + minute });
+  f.dependencies.policy.reuploadWindowMinutes = 60;
+  const rejectedAt = createdAt + 120 * minute;
+  f.setClock(rejectedAt);
+  await f.payments.reviewReceipt('staff', f.purchaseId, attemptId, 'reject', 'Wrong amount');
+  await f.booking.runDue();
+  const result = await f.booking.result('alice', f.purchaseId);
+  assert.equal(result.nextAction, 'retry_payment');
+  assert.equal(result.expiresAt, iso(rejectedAt + 60 * minute));
   await assert.rejects(f.purchase('bob'), { code: 'slot_unavailable' });
-  f.setClock(deadline);
+  f.setClock(rejectedAt + 60 * minute);
   await f.booking.runDue();
   assert.equal((await f.booking.result('alice', f.purchaseId)).sessions[0].status, 'expired');
+  await f.purchase('bob');
 });
 
 test('without an upload the hold expires after 30 minutes and the slot is free again', async () => {
@@ -233,18 +258,12 @@ test('manual start serializes competing claims for legacy purchases created with
   assert.equal((await f.store.find('purchases', { holdsSlot: true })).length, 1);
 });
 
-test('review window is validated and uploading cannot shorten an existing hold', async () => {
+test('the upload window after a rejection is validated', async () => {
   const f = await fixture();
-  for (const reviewWindowMinutes of [59, 60.5, 10081]) {
-    assert.throws(() => createBooking(f.store, { ...f.dependencies, policy: { ...f.dependencies.policy, reviewWindowMinutes } }),
+  for (const reuploadWindowMinutes of [59, 60.5, 10081]) {
+    assert.throws(() => createBooking(f.store, { ...f.dependencies, policy: { ...f.dependencies.policy, reuploadWindowMinutes } }),
       /Invalid booking policy/);
   }
-  const purchase = (await f.store.get('purchases', f.purchaseId))!;
-  const expiresAt = createdAt + 90 * minute;
-  await f.store.put('purchases', { ...purchase, holdUntil: expiresAt });
-  f.dependencies.policy.reviewWindowMinutes = 60;
-  const { attemptId } = await f.startPayment();
-  assert.equal((await f.upload(attemptId)).expiresAt, iso(expiresAt));
 });
 
 test('upload queues the client and owner emails once, including re-uploads', async () => {

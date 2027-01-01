@@ -6,7 +6,7 @@ import { offerOf, programmeOf } from '../ruhmaya/catalogue.js';
 import type { HistorySources } from '../ruhmaya/history.js';
 import { Problem } from '../ruhmaya/http.js';
 import type { DeliveryState, SubmissionEmail } from '../ruhmaya/submissions.js';
-import { BookingError } from './contracts.js';
+import { BookingError, bookingNumber } from './contracts.js';
 import type { Access, BookingDependencies, Calendar, Draft, Schedule } from './contracts.js';
 import { createBooking, createBookingRouters, createMongoBookingStore, startBookingWorkers } from './index.js';
 import { ruhmayaNotices } from './ruhmaya-notices.js';
@@ -107,12 +107,13 @@ function historySources(store: BookingStore): HistorySources {
     async bookings(clientId) {
       const sessions = await store.find('sessions', { clientId });
       const purchases = await store.find('purchases', { 'buyer.clientId': clientId });
-      const services = new Map(purchases.map(purchase => [purchase._id, offerOf(purchase.service.id)]));
+      const byId = new Map(purchases.map(purchase => [purchase._id, purchase]));
       return sessions.flatMap(session => {
-        const service = services.get(session.purchaseId);
+        const purchase = byId.get(session.purchaseId);
+        const service = purchase && offerOf(purchase.service.id);
         if (!service) return [];
         return [{
-          clientId, sessionId: session._id, purchaseId: session.purchaseId, serviceId: service,
+          clientId, sessionId: session._id, purchaseId: session.purchaseId, bookingNumber: bookingNumber(purchase), serviceId: service,
           startsAt: new Date(session.start).toISOString(), timeZone: session.zone, status: session.status,
         }];
       });

@@ -183,7 +183,7 @@ https://meet.google.com/abc-defg-hij
 
 Please fill your Client Onboarding Form before your first session:
 
-https://ruhmaya.example/onboarding/clarity?purchase=purchase-1
+https://ruhmaya.example/onboarding/clarity?purchase=RUH0001
 
 Team RUHMAYA
 
@@ -365,7 +365,7 @@ Reference: RM-ABC234
 
 View this booking in the Owner Area:
 
-https://ruhmaya.example/owner/bookings/purchase-1
+https://ruhmaya.example/owner/bookings/RUH0001
 
 Team RUHMAYA
 
@@ -377,7 +377,7 @@ Reason: The amount on the receipt is different.
 
 Please upload your receipt again:
 
-https://ruhmaya.example/booking/pay/purchase-1
+https://ruhmaya.example/booking/pay/RUH0001
 
 Your slot is held until 12:15.
 

@@ -93,7 +93,7 @@ async function recorder(t, env = {}, booked = false, workspace = false) {
   let booking;
   if (booked) {
     const store = await createMongoBookingStore(appDb);
-    await store.put('purchases', { _id: purchaseId, sessionIds: [sessionId], attemptIds: [], attention: [], expiresAt: Date.now() + 86400000,
+    await store.put('purchases', { _id: purchaseId, number: 1, sessionIds: [sessionId], attemptIds: [], attention: [], expiresAt: Date.now() + 86400000,
       buyer: { clientId, ownerId: 'client:' + clientId, email: 'client@example.test' },
       service: { id: 'fixture', name: 'Booked Meet appointment', online: true, sessionCount: 1, currency: 'INR', amountMinor: 1000 } });
     await store.put('sessions', { _id: sessionId, purchaseId, clientId, revision: 1, status: 'confirmed',
@@ -132,7 +132,7 @@ async function recorder(t, env = {}, booked = false, workspace = false) {
   if (workspace) {
     await page.goto('/staff');
     await page.getByRole('link', { name: 'View bookings' }).click();
-    await page.getByRole('link', { name: 'Open booking ' + purchaseId }).click();
+    await page.getByRole('link', { name: 'Open booking RUH0001' }).click();
     assert.ok(await page.evaluate(() => ['display-capture', 'microphone'].every(feature => document.featurePolicy.allowsFeature(feature))));
     assert.equal(await page.getByRole('link', { name: 'Join Google Meet' }).getAttribute('href'), 'https://meet.google.com/aaa-bbbb-ccc');
   } else await page.goto('/dev/meet-recorder/' + (booked ? '?session=' + sessionId : ''));
@@ -593,9 +593,13 @@ test('assigned instructor captures from the staff appointment with each particip
   t.after(() => client.close());
   const clientPage = await client.newPage();
   await clientPage.goto('/booking/result/' + purchaseId);
-  await clientPage.getByRole('button', { name: 'Give my recording consent' }).click();
-  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).waitFor();
-  assert.equal(await clientPage.getByRole('button', { name: 'Enable Capture' }).count(), 0);
+  await clientPage.getByRole('heading', { name: 'Session 1' }).waitFor();
+  assert.equal(await clientPage.getByText('recording').count(), 0);
+  const clientConsent = async consent => {
+    const response = await clientPage.request.put('/api/client/recording-consent/sessions/' + sessionId, { data: { consent }, headers: { origin } });
+    assert.ok(response.ok(), await response.text());
+  };
+  await clientConsent(true);
   meet.attendees = ['instructor'];
   await enable();
   await status('waiting', 'consent');
@@ -603,10 +607,9 @@ test('assigned instructor captures from the staff appointment with each particip
   await status('waiting', 'Waiting for the client');
   meet.attendees.push('client');
   await status('recording', 'Recording');
-  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).click();
+  await clientConsent(false);
   await stopped('discarded', 'consent was withdrawn', false);
-  await clientPage.getByRole('button', { name: 'Give my recording consent' }).click();
-  await clientPage.getByRole('button', { name: 'Withdraw my consent' }).waitFor();
+  await clientConsent(true);
   await enable();
   await status('recording', 'Recording');
   meet.attendees.pop();

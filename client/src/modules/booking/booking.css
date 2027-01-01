@@ -117,6 +117,8 @@
 .booking-disclosure summary .booking-status { margin: 4px 0 4px 6px; vertical-align: middle; }
 .booking-disclosure-body { padding: 2px 0 8px; }
 .booking-confirm { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface-2); padding: 12px; }
+.booking-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; overflow-y: auto; padding: clamp(20px, 4vw, 30px); border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: inherit; }
+.booking-dialog::backdrop { background: rgba(16, 41, 81, .55); }
 .booking-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
 .booking-hours-row { display: grid; grid-template-columns: minmax(90px, 1.5fr) repeat(2, minmax(55px, 1fr)) auto; gap: 8px; align-items: end; }
 @media (max-width: 809px) {

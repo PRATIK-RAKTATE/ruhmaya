@@ -18,13 +18,13 @@ const workingHours = 'Our working hours are Monday to Friday, 12 pm to 5 pm.';
 const onboardingPrompt = 'Please fill your Client Onboarding Form before your first session:';
 
 const bookingNotice: Notice = {
-  kind: 'confirmation', serviceName: 'Clarity', programme: 'clarity', online: true, purchaseId: 'purchase-1',
+  kind: 'confirmation', serviceName: 'Clarity', programme: 'clarity', online: true, purchaseId: 'purchase-1', bookingNumber: 'RUH0001',
   sessionId: 'session-1', sessionNumber: 1, sessionCount: 1, visitorEmail,
   start: new Date(start).toISOString(), end: new Date(start + 45 * minute).toISOString(),
   zone: 'UTC', localStart: '05:00', localEnd: '05:45', joinUrl: meet,
 };
 const paymentDetails = {
-  purchaseId: 'purchase-1', serviceName: 'Clarity', online: true, visitorEmail, amountMinor: 120_000, currency: 'INR',
+  purchaseId: 'purchase-1', bookingNumber: 'RUH0001', serviceName: 'Clarity', online: true, visitorEmail, amountMinor: 120_000, currency: 'INR',
 };
 const receiptNotice: PaymentNotice = {
   ...paymentDetails, kind: 'receipt_received', reference: 'RM-ABC234',
@@ -194,7 +194,7 @@ test('RUHMAYA deployment defaults use the configured origin, owner email, and re
   await booking.runDue();
   const copies = await f.store.find('email', { 'booking.kind': 'confirmation' });
   assert.deepEqual(copies.map(mail => mail.to).sort(), [visitorEmail, ownerEmail].sort());
-  assert.ok(copies[0].text.includes(`${origin}/onboarding/clarity?purchase=${result.purchaseId}`));
+  assert.ok(copies[0].text.includes(`${origin}/onboarding/clarity?purchase=RUH0001`));
   assert.deepEqual((await reminders(f, result.sessions[0].sessionId)).map(mail => mail.dueAt), [start - day, start - 120 * minute]);
 });
 
@@ -206,7 +206,7 @@ test('pending onboarding form adds the form link to confirmation and reminders',
   const attempt = await f.checkout('alice', result.purchaseId);
   await f.payments.callback(signed(f.observation(attempt)));
   await f.booking.runDue();
-  const link = `${origin}/onboarding/clarity?purchase=${result.purchaseId}`;
+  const link = `${origin}/onboarding/clarity?purchase=RUH0001`;
   const messages = await f.store.find('email', { to: visitorEmail });
   assert.equal(messages.length, 3);
   assert.ok(messages.every(mail => mail.text.includes(`${onboardingPrompt}\n\n${link}`)));
@@ -250,8 +250,8 @@ test('payment emails are queued once even when called twice', async () => {
   assert.deepEqual(messages.map(mail => mail._id), kinds.map(kind =>
     hash(['payment', attempt._id, kind, kind === 'receipt_to_verify' ? 'owner' : 'visitor'])));
   assert.deepEqual(messages.map(mail => mail.to), [visitorEmail, ownerEmail, visitorEmail]);
-  assert.ok(messages[1].text.includes(`${origin}/owner/bookings/${purchase._id}`));
-  assert.ok(messages[2].text.includes(`${origin}/booking/pay/${purchase._id}`));
+  assert.ok(messages[1].text.includes(`${origin}/owner/bookings/RUH0001`));
+  assert.ok(messages[2].text.includes(`${origin}/booking/pay/RUH0001`));
   assert.ok(messages[2].html?.includes('&lt;this&gt;'));
   assert.ok(messages.every(mail => !JSON.stringify(mail).match(/123456789012|private-receipt/)));
   await f.email.runDue();
@@ -268,7 +268,7 @@ test('receipt upload and owner rejection queue tracked mail through the payment 
   const { attemptId } = await f.payments.startManual('alice', purchaseId);
   const upload = () => f.payments.submitReceipt('alice', purchaseId, attemptId, Buffer.from('%PDF-fixture'), 'application/pdf');
   await upload();
-  const { expiresAt } = await upload();
+  await upload();
   const reject = () => f.payments.reviewReceipt('staff', purchaseId, attemptId, 'reject', 'Please check the amount.');
   await reject();
   await reject();
@@ -280,7 +280,7 @@ test('receipt upload and owner rejection queue tracked mail through the payment 
   assert.ok((await f.email.status('staff', source)).every(item => item.attempts[0].status === 'failed'));
   assert.equal((await f.store.get('payments', attemptId))?.status, 'failed');
   const booking = await f.booking.result('alice', purchaseId);
-  assert.equal(booking.expiresAt, expiresAt);
+  assert.equal(Date.parse(booking.expiresAt), f.dependencies.now!() + 1440 * minute);
   assert.equal(booking.sessions[0].status, 'awaiting_payment');
 });
 

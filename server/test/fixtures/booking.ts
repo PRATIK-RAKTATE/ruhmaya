@@ -34,7 +34,7 @@ export function memoryStore(): BookingStore {
           (condition.$gte === undefined || value >= condition.$gte) &&
           (condition.$lt === undefined || value < condition.$lt) &&
           (condition.$lte === undefined || value <= condition.$lte) &&
-          (condition.$ne === undefined || value !== condition.$ne) &&
+          (condition.$ne === undefined || !(Array.isArray(value) ? value.includes(condition.$ne) : value === condition.$ne)) &&
           (condition.$in === undefined || condition.$in.includes(value));
       });
     }

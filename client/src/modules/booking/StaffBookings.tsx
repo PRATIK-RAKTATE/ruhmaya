@@ -103,7 +103,7 @@ function BookingList({ request }: { request: ApiRequest }) {
       {items.map(item => <article className="rm-sb-row" data-review={item.status === 'to_verify'} key={item.purchaseId}>
         <div>
           <h2 className="rm-sb-title">{item.service.name}</h2>
-          <small className="rm-sb-meta">{[item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'),
+          <small className="rm-sb-meta">{[item.bookingNumber, item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'),
             `${item.sessions.length} ${item.sessions.length === 1 ? 'session' : 'sessions'}`, item.sessions[0]?.instructorId].filter(Boolean).join(' · ')}</small>
           {item.status === 'to_verify' && item.receiptUploadedAt && <ReceiptAge uploadedAt={item.receiptUploadedAt} now={now}/>}
         </div>
@@ -117,7 +117,7 @@ function BookingList({ request }: { request: ApiRequest }) {
             {item.sessions[0]?.status === 'confirmed' && item.sessions[0].meetStatus !== 'not_requested' && <Status value={item.sessions[0].meetStatus}/>}
           </div>
         </div>
-        <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.purchaseId)} aria-label={'Open booking ' + (item.reference ?? item.purchaseId)}>View <ArrowRight size={16}/></a>
+        <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.bookingNumber)} aria-label={'Open booking ' + item.bookingNumber}>View <ArrowRight size={16}/></a>
       </article>)}
       <Banner error={error ? errorMessage(error) : undefined}/>
       {page?.next && status && <div><Action tone="secondary" disabled={command.busy} onClick={() => {
@@ -188,7 +188,7 @@ function BookingDetail({ purchaseId, integration, request }: {
     <a href={bookingPaths.staff()} className="booking-link">← All bookings</a>
     <PageHeading title={purchase?.service.name ?? 'Booking details'} action={<Action tone="secondary" disabled={read.loading} onClick={read.refresh}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh status
-    </Action>}>{purchaseId}</PageHeading>
+    </Action>}>{purchase?.bookingNumber}</PageHeading>
     <ReadFeedback loading={!purchase && read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={read.refresh} label="booking details"/>
     {purchase && <>
       <div role="status">{notice && <Banner notice={notice}/>}</div>
@@ -239,8 +239,7 @@ function BookingDetail({ purchaseId, integration, request }: {
             data-review={owner && needsReview(payment)}>
             <summary><span>Attempt {index + 1} · {money(payment.amountMinor, payment.currency)}</span><Status value={payment.status}/></summary>
             <div className="booking-stack booking-disclosure-body">
-              <small className="break">{payment.attemptId}</small>
-              {payment.providerAttemptId && <small className="break">Provider reference · {payment.providerAttemptId}</small>}
+              {payment.method !== 'manual_upi' && payment.providerAttemptId && <small className="break">Provider reference · {payment.providerAttemptId}</small>}
               {purchase.paidAttemptId === payment.attemptId && <small>Verified payment for this purchase</small>}
               <small>Updated · {localTime(payment.updatedAt, zone)} ({zone})</small>
               {payment.refundedMinor > 0 && <p>Refunded · {money(payment.refundedMinor, payment.currency)}</p>}
@@ -315,6 +314,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
   const canRetry = integration.staff?.role === 'owner' && ['confirmed', 'cancelled'].includes(session.status) &&
     session.eventStatus !== 'not_requested' && (session.eventStatus === 'failed' || session.meetStatus === 'failed' ||
       session.eventStatus === 'pending' || session.meetStatus === 'pending');
+  const paid = purchase.payment.find(payment => payment.attemptId === purchase.paidAttemptId && payment.refundedMinor < payment.amountMinor);
   const calendarProblem = session.eventStatus === 'failed' || session.meetStatus === 'failed';
   return <article className="booking-panel booking-stack" id={anchor}>
     <div className="booking-row">
@@ -325,7 +325,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
       </div>
     </div>
     <TimeRange {...session}/>
-    <SessionChange session={session} sessionCount={purchase.sessions.length} api={staffApi}
+    <SessionChange session={session} sessionCount={purchase.sessions.length} paid={paid} api={staffApi}
       request={request} onChanged={onChanged} disabled={busy}/>
     {session.status === 'confirmed' && !instructorMeet && calendar.joinUrl && <div className="booking-actions">
       <MeetLink url={calendar.joinUrl}/>
@@ -336,7 +336,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
     </div>}
     {instructorMeet && <>
       <div className="booking-actions"><MeetLink url={calendar.joinUrl}/></div>
-      <AppointmentRecording sessionId={session.sessionId} role="instructor" request={request}/>
+      <AppointmentRecording sessionId={session.sessionId} request={request}/>
     </>}
     <details className="booking-disclosure" ref={entry}>
       <summary>Meeting, email and records</summary>
@@ -344,7 +344,6 @@ function StaffSession({ session, number, integration, purchase, request, onChang
         <dl className="booking-facts">
           <div><dt>Calendar event</dt><dd><Status value={session.eventStatus}/></dd></div>
           <div><dt>Google Meet</dt><dd><Status value={session.meetStatus}/></dd></div>
-          {calendar.eventId && <div><dt>Event reference</dt><dd>{calendar.eventId}</dd></div>}
           {calendar.failure && <div><dt>Calendar failure</dt><dd>{stateLabel(calendar.failure)}</dd></div>}
           {calendar.nextCheck !== undefined && <div><dt>Next Calendar check</dt><dd>{localTime(calendar.nextCheck, session.zone)} ({session.zone})</dd></div>}
         </dl>

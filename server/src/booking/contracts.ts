@@ -60,6 +60,8 @@ export type Access<P> = {
 export type AppointmentStatus = 'awaiting_payment' | 'confirmation_pending' | 'unavailable' | 'confirmed' | 'cancelled' | 'expired';
 export type Purchase = {
   _id: string;
+  /** Position in the sequence that people see as RUH0001. Missing only until the next start of this build. */
+  number?: number;
   requestKey: string;
   requestHash: string;
   buyer: Buyer;
@@ -77,6 +79,14 @@ export type Purchase = {
   confirmAt?: number;
   attention: ('slot_unavailable' | 'paid_after_expiry_or_cancellation' | 'multiple_payments' | 'provider_mismatch' | 'refund' | 'calendar_unavailable' | 'receipt_to_verify')[];
 };
+
+/** What people see and what page links use. The _id stays the internal key. */
+export const bookingNumber = (purchase: Pick<Purchase, '_id' | 'number'>) =>
+  purchase.number === undefined ? purchase._id : 'RUH' + String(purchase.number).padStart(4, '0');
+
+/** A receipt waiting for the owner keeps its booking open, however long the review takes. */
+export const isExpired = (purchase: Purchase, now: number) =>
+  purchase.expiresAt <= now && !purchase.attention.includes('receipt_to_verify');
 
 export type CalendarState = {
   eventId: string;
@@ -273,6 +283,7 @@ export type Notice = {
   end: string;
   zone: string;
   purchaseId: string;
+  bookingNumber: string;
   sessionId: string;
   sessionNumber: number;
   sessionCount: number;
@@ -284,7 +295,7 @@ export type Notice = {
   reminderBeforeMinutes?: number;
   onboardingFormPending?: boolean;
 };
-export type PaymentNotice = { purchaseId: string; serviceName: string; online: boolean; visitorEmail: string } & Amount & (
+export type PaymentNotice = { purchaseId: string; bookingNumber: string; serviceName: string; online: boolean; visitorEmail: string } & Amount & (
   | { kind: 'receipt_received'; reference: string; firstSessionStart: number; uploadedAt: number }
   | { kind: 'receipt_to_verify'; reference: string; firstSessionStart: number }
   | { kind: 'payment_rejected'; reason: string; heldUntil: number }
@@ -316,7 +327,8 @@ export type BookingPolicy = {
   flow: 'pay_before_confirmation_without_hold';
   unpaidMinutes: number;
   maxPaymentAttempts: number;
-  reviewWindowMinutes?: number;
+  /** Time to upload a new receipt after the owner rejects one. */
+  reuploadWindowMinutes?: number;
   reminderBeforeMinutes?: number[];
   ownerEmail?: string;
   eligible?(buyer: Buyer, service: Service): Promise<boolean>;
@@ -333,6 +345,8 @@ export type BookingPolicy = {
     session?: Appointment;
     starts: readonly number[];
     now: number;
+    /** The signed-in owner is asking, not a client, an instructor or an agent. */
+    byOwner: boolean;
   }): boolean;
   /** The configured sender is owned by MailProvider. Return approved recipients and copy. */
   notices?(notice: Notice): readonly { recipientKey: string; draft: Draft }[] | Promise<readonly { recipientKey: string; draft: Draft }[]>;

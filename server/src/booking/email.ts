@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { BookingError, clientRejectionReason, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, bookingNumber, clientRejectionReason, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
   Appointment, BookingDependencies, BookingNoticeKind, Draft, FollowUpGuard, MailRecord, MailSource, Notice,
   PaymentAttempt, PaymentNotice, PaymentNoticeKind, Purchase, Webhook,
@@ -175,7 +175,7 @@ export class Email<P> {
       kind, serviceName: purchase.service.name, start: new Date(session.start).toISOString(),
       programme: purchase.service.programme ?? purchase.service.id.replace(/-(online|in-person)$/, ''), online: purchase.service.online,
       end: new Date(session.end).toISOString(), localStart: format.format(session.start), localEnd: format.format(session.end),
-      zone: session.zone, purchaseId: purchase._id, sessionId: session._id, sessionCount: purchase.sessionIds.length,
+      zone: session.zone, purchaseId: purchase._id, bookingNumber: bookingNumber(purchase), sessionId: session._id, sessionCount: purchase.sessionIds.length,
       sessionNumber: purchase.sessionIds.indexOf(session._id) + 1, visitorEmail: purchase.buyer.email,
       programmeSessions: programmeSessions.length ? programmeSessions : undefined,
       joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' ? session.calendar.joinUrl : undefined,
@@ -245,7 +245,7 @@ export class Email<P> {
     const firstSession = kind !== 'payment_rejected' && purchase.sessionIds[0]
       ? await data.get('sessions', purchase.sessionIds[0]) : undefined;
     const details = {
-      purchaseId: purchase._id, serviceName: purchase.service.name, online: purchase.service.online,
+      purchaseId: purchase._id, bookingNumber: bookingNumber(purchase), serviceName: purchase.service.name, online: purchase.service.online,
       visitorEmail: purchase.buyer.email, amountMinor: attempt.amountMinor, currency: attempt.currency,
     };
     let message: Draft;

@@ -4,7 +4,6 @@ import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { paths } from '../ruhmaya/routes.js';
 import { Action } from '../ruhmaya/ui.js';
 import type { ApiRequest, Amount, Appointment, BookingIntegration, NextAction, PurchaseResult } from './contracts.js';
-import { AppointmentRecording } from './AppointmentRecording.js';
 import { SessionChange } from './SessionChange.js';
 import {
   bookingPaths, clientApi, encoded, errorMessage, invalidateBookingReads, money, safeHttps,
@@ -120,7 +119,7 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
         </>}
         {!paid && (checkoutActions[result.nextAction] || result.nextAction === 'upload_receipt') && <PaymentOptions purchase={result} request={request} refresh={refresh}/>}
         {pending && polls.current >= pollLimit && <p className="booking-muted">Use Refresh status to check for further updates.</p>}
-        <small>Booking reference<br/><span className="break">{result.purchaseId}</span></small>
+        <small>Booking number<br/>{result.bookingNumber}</small>
       </aside>
     </div>}
   </BookingSurface>;
@@ -278,8 +277,6 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
           });
         }}>{command.busy ? 'Checking…' : 'Check joining details'}</Action>}
     </div>}
-    {active && (meeting?.meetStatus ?? session.meetStatus) === 'ready' && joinUrl &&
-      <AppointmentRecording sessionId={session.sessionId} role="client" request={request}/>}
     {active && (session.eventStatus === 'failed' || (meeting?.meetStatus ?? session.meetStatus) === 'failed') &&
       <Banner error="Joining details are temporarily unavailable. Staff have been notified."/>}
     <Banner error={meetingError ? errorMessage(meetingError) : undefined}/>
