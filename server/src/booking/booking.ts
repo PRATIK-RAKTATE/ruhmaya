@@ -4,11 +4,12 @@ import {
   calendarBusy, getSchedule, instructorScheduleSchema, instructorSlotChecker,
   localConflicts, overlaps, scheduleSchema, slotChecker, syncedCalendarConflicts,
 } from './availability.js';
-import { BookingError, clientRejectionReason, day, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, bookingNumber, clientRejectionReason, day, isExpired, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
   Appointment, AppointmentView, BookingDependencies, InstructorSchedule,
   InstructorScheduleInput, Interval, PaymentAttempt, Purchase, Schedule, Service,
 } from './contracts.js';
+import { nextPurchaseNumber } from './store.js';
 import type { BookingData, BookingStore } from './store.js';
 import { Email, visitorDelivery } from './email.js';
 import { flag, getPurchase, paymentReference, readPaymentSettings } from './payments.js';
@@ -17,7 +18,7 @@ import { sweepReceiptFiles } from './receipts.js';
 export const staffStatuses = ['to_verify', 'awaiting_payment', 'confirmed', 'needs_resolution', 'closed', 'all'] as const;
 type StaffStatus = typeof staffStatuses[number];
 
-function staffStatus(attention: Purchase['attention'], sessions: readonly AppointmentView[]) {
+function staffStatus(attention: Purchase['attention'], sessions: readonly Pick<AppointmentView, 'status'>[]) {
   if (attention.includes('receipt_to_verify')) return 'to_verify';
   if (attention.length || sessions.some(session => session.status === 'unavailable')) return 'needs_resolution';
   if (sessions.every(session => session.status === 'expired' || session.status === 'cancelled')) return 'closed';
@@ -187,7 +188,7 @@ export class Booking<P> {
       await this.checkLocal(data, schedule, requested, undefined, undefined, instructorId);
       const now = this.now();
       const purchase: Purchase = {
-        _id: purchaseId, requestKey: input.requestKey, requestHash, buyer,
+        _id: purchaseId, number: await nextPurchaseNumber(data), requestKey: input.requestKey, requestHash, buyer,
         ...(instructorId ? { instructorId } : {}),
         service, intakeId: input.intakeId,
         sessionIds: sessions.map(session => session._id), attemptIds: [], attention: [],
@@ -221,6 +222,19 @@ export class Booking<P> {
     });
   }
 
+  /**
+   * Turn a booking number from a page link into the purchase ID. Other values pass through unchanged.
+   * Numbers are easy to guess, so an unknown number gets the same answer as somebody else's booking.
+   */
+  async resolveNumber(principal: P, action: 'purchase:read' | 'staff:read', value: string) {
+    const number = /^RUH(\d{4,9})$/i.exec(value)?.[1];
+    if (!number) return value;
+    const [purchase] = await this.store.find('purchases', { number: Number(number) }, { limit: 1 });
+    if (!purchase) throw new BookingError(403, 'forbidden');
+    await requireAccess(this.deps.access, principal, action, purchaseTarget(purchase));
+    return purchase._id;
+  }
+
   async result(principal: P, purchaseId: string) {
     const purchase = await getPurchase(this.store, purchaseId);
     await requireAccess(this.deps.access, principal, 'purchase:read', purchaseTarget(purchase));
@@ -242,12 +256,13 @@ export class Booking<P> {
       }
       return { current, sessions, attempts };
     });
+    const byOwner = await this.isOwner(principal, purchase);
     const items = await Promise.all(stored.sessions.map(async session => {
       const sessionTarget = purchaseTarget(stored.current, session._id);
       const canMeet = await this.deps.access.allows(principal, 'meet:read', sessionTarget);
       const calendar = session.calendar;
       return {
-        ...dateView(session), changes: this.allowedChanges(stored.current, session), revision: session.revision,
+        ...dateView(session), changes: this.allowedChanges(stored.current, session, byOwner), revision: session.revision,
         calendar: { event: calendar.event, meet: calendar.meet, failure: calendar.failure, nextCheck: calendar.dueAt,
           eventId: canMeet ? calendar.eventId : undefined,
           conferenceRequestId: canMeet && purchase.service.online ? calendar.conferenceRequestId : undefined,
@@ -258,7 +273,7 @@ export class Booking<P> {
       };
     }));
     return {
-      purchaseId, service: purchase.service, clientId: purchase.buyer.clientId,
+      purchaseId, bookingNumber: bookingNumber(purchase), service: purchase.service, clientId: purchase.buyer.clientId,
       reference: stored.attempts.at(-1)?.reference ?? paymentReference(purchaseId),
       format: purchase.service.online ? 'online' : 'in_person',
       ...(stored.current.instructorId ? { instructorId: stored.current.instructorId } : {}),
@@ -304,24 +319,31 @@ export class Booking<P> {
   async staffAgenda(principal: P, range: Interval) {
     await requireAccess(this.deps.access, principal, 'staff:list');
     if (range.end <= range.start || range.end - range.start > 31 * day) throw new BookingError(422, 'invalid_availability_range');
-    const { zone, hours } = await getSchedule(this.store);
-    const booked = await this.store.find('sessions', {
+    const [{ zone, hours }, booked] = await Promise.all([getSchedule(this.store), this.store.find('sessions', {
       status: { $in: ['awaiting_payment', 'confirmation_pending', 'confirmed', 'unavailable'] },
       start: { $lt: range.end }, end: { $gt: range.start },
+    })]);
+    // Every database round trip delays the calendar, so read all bookings together instead of one by one.
+    const purchases = await this.store.find('purchases', { _id: { $in: [...new Set(booked.map(session => session.purchaseId))] } });
+    const attemptId = (purchase: Purchase) => purchase.paidAttemptId ?? purchase.attemptIds.at(-1);
+    const [sessions, payments, readable] = await Promise.all([
+      this.store.find('sessions', { _id: { $in: purchases.flatMap(purchase => purchase.sessionIds) } }),
+      this.store.find('payments', { _id: { $in: purchases.flatMap(purchase => attemptId(purchase) ?? []) } }),
+      Promise.all(purchases.map(purchase => this.deps.access.allows(principal, 'staff:read', purchaseTarget(purchase)))),
+    ]);
+    const items = purchases.filter((_, index) => readable[index]).flatMap(purchase => {
+      const own = sessions.filter(session => session.purchaseId === purchase._id)
+        .map(session => ({ ...session, status: this.sessionStatus(purchase, session) }));
+      const status = staffStatus(purchase.attention, own);
+      const review = status === 'to_verify' || status === 'needs_resolution' ? status : undefined;
+      const reference = payments.find(payment => payment._id === attemptId(purchase))?.reference ?? paymentReference(purchase._id);
+      return own.filter(session => session.status !== 'cancelled' && session.status !== 'expired' &&
+        session.start < range.end && session.end > range.start).map(session => ({
+        sessionId: session._id, purchaseId: purchase._id, bookingNumber: bookingNumber(purchase), start: new Date(session.start).toISOString(),
+        end: new Date(session.end).toISOString(), status: review ?? session.status, service: purchase.service.name,
+        reference, format: purchase.service.online ? 'online' as const : 'in_person' as const,
+      }));
     });
-    const items = [];
-    for (const purchaseId of new Set(booked.map(session => session.purchaseId))) {
-      const purchase = await this.store.get('purchases', purchaseId);
-      if (!purchase || !await this.deps.access.allows(principal, 'staff:read', purchaseTarget(purchase))) continue;
-      const row = await this.staffRow(principal, purchase);
-      const review = row.status === 'to_verify' || row.status === 'needs_resolution' ? row.status : undefined;
-      for (const { sessionId, start, end, status } of row.sessions) {
-        if (status === 'cancelled' || status === 'expired' ||
-          Date.parse(start) >= range.end || Date.parse(end) <= range.start) continue;
-        items.push({ sessionId, purchaseId, start, end, status: review ?? status, service: row.service.name,
-          reference: row.reference, format: row.format });
-      }
-    }
     return { zone, hours, items: items.sort((a, b) => a.start.localeCompare(b.start)) };
   }
 
@@ -495,6 +517,7 @@ export class Booking<P> {
     const receipt = await changeReceipt(this.store, key, start);
     if (receipt) return receipt;
     if (session.status !== 'confirmed') throw new BookingError(409, 'invalid_appointment_transition');
+    const byOwner = await this.isOwner(principal, purchase);
     const schedule = await getSchedule(this.store);
     const instructorId = session.instructorId ?? purchase.instructorId ??
       (purchase.buyer.clientId ? await this.deps.access.instructor?.(purchase.buyer.clientId) : undefined);
@@ -510,7 +533,7 @@ export class Booking<P> {
         throw new BookingError(409, 'appointment_changed');
       }
       if (start === current.start) return recordChange(data, current, key, start);
-      this.checkChange('reschedule', fresh, [start], current);
+      this.checkChange('reschedule', fresh, [start], byOwner, current);
       const next = {
         ...current, ...slot, zone: schedule.zone, revision: current.revision + 1,
         ...(instructorId ? { instructorId } : {}),
@@ -534,6 +557,7 @@ export class Booking<P> {
   async cancel(principal: P, sessionId: string, operationId?: string) {
     const { purchase } = await this.getSession(sessionId);
     await requireAccess(this.deps.access, principal, 'session:cancel', purchaseTarget(purchase, sessionId));
+    const byOwner = await this.isOwner(principal, purchase);
     const key = changeId(sessionId, operationId);
     const result = await this.store.transaction(async data => {
       const previous = await changeReceipt(data, key);
@@ -543,7 +567,7 @@ export class Booking<P> {
       const current = before.find(session => session._id === sessionId)!;
       if (current.status === 'cancelled') return recordChange(data, current, key);
       if (current.status === 'expired') throw new BookingError(409, 'invalid_appointment_transition');
-      this.checkChange('cancel', fresh, [], current);
+      this.checkChange('cancel', fresh, [], byOwner, current);
       const confirmed = current.status === 'confirmed';
       const toCancel = confirmed ? [current] : before;
       const proposed = before.map(item => toCancel.includes(item) ? { ...item, status: 'cancelled' as const } : item);
@@ -585,12 +609,13 @@ export class Booking<P> {
       this.store.find('purchases', { confirmAt: { $lte: this.now() } }, { sort: { confirmAt: 1 }, limit: 50 }),
       this.store.find('purchases', {
         expiresAt: { $lte: this.now() }, paidAttemptId: { $exists: false }, unpaidClosedAt: { $exists: false },
+        attention: { $ne: 'receipt_to_verify' },
       }, { sort: { expiresAt: 1 }, limit: 50 }),
     ]);
     for (const purchase of expiring) {
       await this.store.transaction(async data => {
         const current = await getPurchase(data, purchase._id);
-        if (current.paidAttemptId || current.unpaidClosedAt !== undefined || current.expiresAt > this.now()) return;
+        if (current.paidAttemptId || current.unpaidClosedAt !== undefined || !isExpired(current, this.now())) return;
         current.unpaidClosedAt = this.now();
         for (const session of await this.sessions(data, current)) {
           if (session.status !== 'awaiting_payment') continue;
@@ -678,7 +703,7 @@ export class Booking<P> {
       }
       // An event already used by a cancelled appointment must never be repurposed.
       if (before.some(session => session.calendar.event !== 'not_requested')) throw new BookingError(409, 'invalid_appointment_transition');
-      if (override) this.checkChange('resolve', current, override);
+      if (override) this.checkChange('resolve', current, override, true);
       const confirmed: Appointment[] = before.map((session, index) => ({
         ...session, start: slots[index].start, end: slots[index].end, zone: schedule.zone,
         ...(instructorId ? { instructorId } : {}),
@@ -785,15 +810,21 @@ export class Booking<P> {
     }
   }
 
+  /** Resolving a booking is reserved for the owner. */
+  private isOwner(principal: P, purchase: Purchase) {
+    return this.deps.access.allows(principal, 'staff:resolve', purchaseTarget(purchase));
+  }
+
   /** What the policy currently permits, so pages offer only actions that can succeed. */
-  private allowedChanges(purchase: Purchase, session: Appointment) {
+  private allowedChanges(purchase: Purchase, session: Appointment, byOwner: boolean) {
     const allows = (operation: 'reschedule' | 'cancel') =>
-      this.deps.policy.change({ operation, purchase, starts: [], session, now: this.now() });
+      this.deps.policy.change({ operation, purchase, starts: [], session, now: this.now(), byOwner });
     return { cancel: allows('cancel'), reschedule: session.status === 'confirmed' && allows('reschedule') };
   }
 
-  private checkChange(operation: 'reschedule' | 'cancel' | 'resolve', purchase: Purchase, starts: readonly number[], session?: Appointment) {
-    if (!this.deps.policy.change({ operation, purchase, starts, session, now: this.now() })) {
+  private checkChange(operation: 'reschedule' | 'cancel' | 'resolve', purchase: Purchase, starts: readonly number[],
+    byOwner: boolean, session?: Appointment) {
+    if (!this.deps.policy.change({ operation, purchase, starts, session, now: this.now(), byOwner })) {
       throw new BookingError(409, 'appointment_change_not_allowed');
     }
   }
@@ -828,6 +859,10 @@ export class Booking<P> {
     return (await this.purchaseView(principal, purchase)).view;
   }
 
+  private sessionStatus(purchase: Purchase, session: Appointment) {
+    return session.status === 'awaiting_payment' && !purchase.paidAttemptId && isExpired(purchase, this.now()) ? 'expired' : session.status;
+  }
+
   private async purchaseView(principal: P, requested: Purchase) {
     const { purchase, sessions, payment, delivery } = await this.store.snapshot(async data => {
       const purchase = await getPurchase(data, requested._id);
@@ -838,10 +873,10 @@ export class Booking<P> {
       for (const session of sessions) delivery.push(await visitorDelivery(data, session, purchase.buyer.email));
       return { purchase, sessions, payment, delivery };
     });
-    const expired = !purchase.paidAttemptId && purchase.expiresAt <= this.now();
-    const sessionStatus = (session: Appointment) => expired && session.status === 'awaiting_payment' ? 'expired' : session.status;
+    const expired = !purchase.paidAttemptId && isExpired(purchase, this.now());
+    const byOwner = await this.isOwner(principal, purchase);
     const items = await Promise.all(sessions.map(async (session, index) => ({
-      ...dateView(session), changes: this.allowedChanges(purchase, session), status: sessionStatus(session), email: delivery[index],
+      ...dateView(session), changes: this.allowedChanges(purchase, session, byOwner), status: this.sessionStatus(purchase, session), email: delivery[index],
       joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' &&
         await this.deps.access.allows(principal, 'meet:read', purchaseTarget(purchase, session._id))
         ? session.calendar.joinUrl : undefined,
@@ -866,7 +901,7 @@ export class Booking<P> {
       nextAction = payment ? 'retry_payment' : 'checkout';
     }
     const view = {
-      purchaseId: purchase._id,
+      purchaseId: purchase._id, bookingNumber: bookingNumber(purchase),
       service: { id: purchase.service.id, name: purchase.service.name, sessionCount: purchase.service.sessionCount },
       payment: {
         status: payment?.status ?? 'not_started', amountMinor: payment?.amountMinor ?? purchase.service.amountMinor,

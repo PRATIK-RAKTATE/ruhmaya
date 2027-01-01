@@ -73,6 +73,14 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
     router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   }
 
+  // The one place that accepts a booking number. Every handler below works with the purchase ID and checks access itself.
+  for (const [router, action] of [[visitor, 'purchase:read'], [staff, 'staff:read']] as const) {
+    router.param('purchaseId', async (req, _res, next, value: string) => {
+      req.params.purchaseId = await booking.resolveNumber(await principal(req), action, value);
+      next();
+    });
+  }
+
   publicRoutes.get('/availability/:serviceId', async (req, res) => {
     const range = availabilityRange.parse(req.query);
     const instructorId = id.optional().parse(req.query.instructorId);

@@ -26,7 +26,7 @@ const attemptWindow = 15 * minute;
 const maxCodeAttempts = 5;
 const address = z.string().toLowerCase().pipe(email);
 const signInInput = z.strictObject({ email: address, password: z.string().min(1).max(512) });
-const registerInput = z.strictObject({ email: address, password: z.string().min(12).max(512) });
+const registerInput = z.strictObject({ email: address, password: z.string().min(4).max(512) });
 const verifyInput = z.strictObject({ registrationId: uuid, code: z.string().trim().regex(/^\d{6}$/) });
 
 function limiter(max: number) {
@@ -58,6 +58,8 @@ export function clientAccounts({ secure, send }: { secure: boolean; send(draft: 
   const dummyHash = 'scrypt:' + randomBytes(16).toString('hex') + ':' + randomBytes(32).toString('hex');
   const visitors = limiter(12);
   const mailboxes = limiter(3);
+  // Short passwords are allowed, so cap guesses per account as well as per visitor.
+  const logins = limiter(10);
   let hashing = 0;
   let tables: ReturnType<typeof open> | undefined;
 
@@ -157,17 +159,20 @@ export function clientAccounts({ secure, send }: { secure: boolean; send(draft: 
     if (!await pending.remove(record._id)) throw invalid();
     const account = await savePassword(record.email, record.passwordHash);
     visitors.clear(visitor(req));
+    logins.clear(record.email);
     await startSession(req, res, account);
   });
 
   router.post('/login', async (req, res) => {
     const input = signInInput.parse(req.body);
     visitors.take(visitor(req));
+    logins.take(input.email);
     const account = await accountByEmail(input.email);
     const [, salt, expected] = (account?.passwordHash ?? dummyHash).split(':');
     const actual = await limitedHashing(() => derive(input.password, Buffer.from(salt, 'hex'), 32) as Promise<Buffer>);
     if (!timingSafeEqual(actual, Buffer.from(expected, 'hex')) || !account) throw unauthenticated();
     visitors.clear(visitor(req));
+    logins.clear(input.email);
     await startSession(req, res, account);
   });
 

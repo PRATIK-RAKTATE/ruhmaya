@@ -19,8 +19,8 @@ export function createBooking<P>(store: BookingStore, deps: BookingDependencies<
   if (policy.flow !== 'pay_before_confirmation_without_hold' ||
     !Number.isSafeInteger(policy.unpaidMinutes) || policy.unpaidMinutes <= 0 || policy.unpaidMinutes > 30 * 1440 ||
     !Number.isSafeInteger(policy.maxPaymentAttempts) || policy.maxPaymentAttempts <= 0 || policy.maxPaymentAttempts > 20 ||
-    (policy.reviewWindowMinutes !== undefined &&
-      (!Number.isSafeInteger(policy.reviewWindowMinutes) || policy.reviewWindowMinutes < 60 || policy.reviewWindowMinutes > 10080)) ||
+    (policy.reuploadWindowMinutes !== undefined &&
+      (!Number.isSafeInteger(policy.reuploadWindowMinutes) || policy.reuploadWindowMinutes < 60 || policy.reuploadWindowMinutes > 10080)) ||
     (offsets !== undefined && (!Array.isArray(offsets) || offsets.length < 1 || offsets.length > 3 ||
       new Set(offsets).size !== offsets.length ||
       [...offsets].some(offset => !Number.isSafeInteger(offset) || offset < 1 || offset > 180 * 1440)))) {

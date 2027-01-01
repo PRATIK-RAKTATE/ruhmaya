@@ -75,12 +75,20 @@ class MongoData implements BookingData {
   }
 }
 
+/** Call inside a transaction: transactions run one at a time, so two purchases cannot read the same last number. */
+export async function nextPurchaseNumber(data: BookingData) {
+  const [last] = await data.find('purchases', { number: { $gt: 0 } }, { sort: { number: -1 }, limit: 1 });
+  return (last?.number ?? 0) + 1;
+}
+
 /** Use the shared application database and its client. The caller owns connection shutdown. */
 export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
   const mutex = db.collection<{ _id: string; version: number }>('ruhmaya_booking_mutex');
-  const indexes: { name: Collection; keys: Record<string, 1>; unique?: boolean; expireAfterSeconds?: number }[] = [
+  const indexes: { name: Collection; keys: Record<string, 1>; unique?: boolean; partial?: Record<string, { $exists: true }>; expireAfterSeconds?: number }[] = [
     { name: 'purchases', keys: { 'buyer.ownerId': 1, requestKey: 1 }, unique: true },
     { name: 'purchases', keys: { 'buyer.clientId': 1, _id: 1 } },
+    // Partial, so an older build can still insert purchases without a number.
+    { name: 'purchases', keys: { number: 1 }, unique: true, partial: { number: { $exists: true } } },
     { name: 'purchases', keys: { confirmAt: 1 } },
     { name: 'purchases', keys: { expiresAt: 1 } },
     { name: 'sessions', keys: { status: 1, start: 1, end: 1 } },
@@ -105,15 +113,38 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
     { name: 'calendarEvents', keys: { sessionId: 1 } },
     { name: 'calendarEvents', keys: { instructorId: 1, status: 1, start: 1, end: 1 } },
   ];
-  await Promise.all(indexes.map(({ name, keys, unique, expireAfterSeconds }) =>
+  await Promise.all(indexes.map(({ name, keys, unique, partial, expireAfterSeconds }) =>
     db.collection(collectionName(name)).createIndex(keys, {
-      unique: unique ?? false, ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
+      unique: unique ?? false, ...(partial && { partialFilterExpression: partial }),
+      ...(expireAfterSeconds === undefined ? {} : { expireAfterSeconds }),
     })));
   await Promise.all((['schedule', 'instructorSchedules', 'calendarSync', 'changes', 'paymentEvents', 'emailEvents'] as const).map(async name => {
     try { await db.createCollection(collectionName(name)); }
     catch (error) { if (!(error && typeof error === 'object' && 'code' in error && error.code === 48)) throw error; }
   }));
   await mutex.updateOne({ _id: 'business-calendar' }, { $setOnInsert: { version: 0 } }, { upsert: true });
+
+  // Write first to serialize interval reads and writes, including different but overlapping starts.
+  const serialized = <T>(run: (session: ClientSession) => Promise<T>) =>
+    db.client.withSession(session => session.withTransaction(async () => {
+      await mutex.updateOne({ _id: 'business-calendar' }, { $inc: { version: 1 } }, { session });
+      return run(session);
+    }, {
+      readConcern: { level: 'snapshot' },
+      writeConcern: { w: 'majority' },
+    }));
+
+  // Purchases made by a build without numbers get theirs here, oldest first, before this process takes bookings.
+  await serialized(async session => {
+    const purchases = db.collection<Purchase>(collectionName('purchases'));
+    const unnumbered = await purchases.find({ number: { $exists: false } }, { session, projection: { _id: 1 } })
+      .sort({ createdAt: 1, _id: 1 }).toArray();
+    if (!unnumbered.length) return;
+    const first = await nextPurchaseNumber(new MongoData(db, session));
+    await purchases.bulkWrite(unnumbered.map(({ _id }, index) => ({
+      updateOne: { filter: { _id }, update: { $set: { number: first + index } } },
+    })), { session });
+  });
 
   const data = new MongoData(db);
   return Object.assign(data, {
@@ -123,14 +154,7 @@ export async function createMongoBookingStore(db: Db): Promise<BookingStore> {
       }));
     },
     transaction<T>(run: (data: BookingData) => Promise<T>) {
-      return db.client.withSession(session => session.withTransaction(async () => {
-        // Write first to serialize interval reads and writes, including different but overlapping starts.
-        await mutex.updateOne({ _id: 'business-calendar' }, { $inc: { version: 1 } }, { session });
-        return run(new MongoData(db, session));
-      }, {
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' },
-      }));
+      return serialized(session => run(new MongoData(db, session)));
     },
   });
 }

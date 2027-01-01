@@ -83,10 +83,10 @@ export function ClientAccount({ search }: PageProps) {
         <Field label="Email address">
           {props => <input {...props} name="email" type="email" autoComplete="username" required maxLength={254}/>}
         </Field>
-        <Field label={mode === 'reset' ? 'New password' : 'Password'} hint={choosing ? 'Use at least 12 characters.' : undefined}>
+        <Field label={mode === 'reset' ? 'New password' : 'Password'} hint={choosing ? 'Use at least 4 characters.' : undefined}>
           {props => <div className="rm-password">
             <input {...props} key={mode} name="password" type={visible ? 'text' : 'password'}
-              autoComplete={choosing ? 'new-password' : 'current-password'} required minLength={choosing ? 12 : 1} maxLength={512}/>
+              autoComplete={choosing ? 'new-password' : 'current-password'} required minLength={choosing ? 4 : 1} maxLength={512}/>
             <button type="button" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(!visible)}>
               {visible ? <EyeOff size={19}/> : <Eye size={19}/>}
             </button>

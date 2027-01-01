@@ -43,6 +43,7 @@ export type NextAction = 'upload_receipt' | 'awaiting_verification' | 'checkout'
 
 export interface PurchaseResult {
   purchaseId: string;
+  bookingNumber: string;
   service: { id: string; name: string; sessionCount: number };
   payment: Amount & { status: PaymentStatus; refundedMinor: number; rejectionReason?: string };
   sessions: Appointment[];
@@ -73,6 +74,7 @@ interface StaffAppointment extends Omit<Appointment, 'email'> {
 }
 export interface StaffPurchase {
   purchaseId: string;
+  bookingNumber: string;
   service: { id: string; name: string; sessionCount: number };
   clientId?: string;
   instructorId?: string;
@@ -144,6 +146,7 @@ export interface Schedule {
 export interface AgendaItem extends Slot {
   sessionId: string;
   purchaseId: string;
+  bookingNumber: string;
   status: AppointmentStatus | 'to_verify' | 'needs_resolution';
   service: string;
   reference: string;

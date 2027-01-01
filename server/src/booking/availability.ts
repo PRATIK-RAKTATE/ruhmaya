@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BookingError, day, minute } from './contracts.js';
+import { BookingError, day, isExpired, minute } from './contracts.js';
 import type { Calendar, InstructorSchedule, Interval, Schedule } from './contracts.js';
 import type { BookingData } from './store.js';
 
@@ -123,7 +123,7 @@ export async function localConflicts(data: BookingData, range: Interval, now: nu
   if (!pending.length) return sessions;
   const purchases = await data.find('purchases', { _id: { $in: pending }, holdsSlot: true });
   const holds = new Set(purchases.filter(purchase => purchase.unpaidClosedAt === undefined &&
-    ((purchase.holdUntil ?? purchase.expiresAt) > now && purchase.expiresAt > now || purchase.confirmAt !== undefined)).map(purchase => purchase._id));
+    ((purchase.holdUntil ?? Infinity) > now && !isExpired(purchase, now) || purchase.confirmAt !== undefined)).map(purchase => purchase._id));
   return sessions.filter(session => session.status === 'confirmed' || holds.has(session.purchaseId));
 }
 

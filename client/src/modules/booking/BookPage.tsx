@@ -176,7 +176,7 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
         requestKey: intentKey.current, serviceId: service.id, starts: selected.map(slot => slot.start),
       } });
       if (signal.aborted) return;
-      const target = bookingPaths.result(result.purchaseId);
+      const target = bookingPaths.result(result.bookingNumber);
       if (integration.navigate) integration.navigate(target);
       else window.location.assign(target);
     }, async (failure, signal) => {

@@ -520,7 +520,7 @@ The manual payment method lives in `server/src/booking/payments.ts`. All status 
 |---|---|---|---|
 | Created, no attempt | Payment page | Bookings → Awaiting payment | Held until `expiresAt` |
 | Attempt pending, no receipt | QR + upload | Awaiting payment | Held until `expiresAt` |
-| Receipt uploaded | "Confirmed within 1–2 hours" | **To verify** (top of list) | Held until review deadline |
+| Receipt uploaded | "Confirmed within 1–2 hours" | **To verify** (top of list) | Held until the owner reviews it |
 | Approved | "Confirmation in progress" → "Confirmed" | Confirmed + Calendar/Meet status | Booked |
 | Rejected | Reason + "Upload a new receipt" | Rejected (history) | Held until `expiresAt` (if still valid) |
 | Expired without receipt | "Hold expired, book again" | Expired | Released |
@@ -528,8 +528,8 @@ The manual payment method lives in `server/src/booking/payments.ts`. All status 
 
 ### 6.5 Holds and expiry
 - Initial hold: `policy.unpaidMinutes = 30` (decision D8).
-- **When a receipt is uploaded, the hold extends to `uploadedAt + reviewWindowMinutes`** (default 24 h). The expiry sweep must not release a purchase whose latest attempt has an unreviewed receipt.
-- Late approval: if the owner approves after the slot was released or taken, the existing "verified payment cannot be matched" path flags **Needs resolution**. The owner then reschedules from the Owner Area.
+- **When a receipt is uploaded, the slot stays held until the owner reviews it.** There is no time limit. After a rejection, the client has `reuploadWindowMinutes` (default 24 h) to upload a new receipt before the slot is released.
+- Lost slot: if the client uploads after the unpaid hold ended and another client has taken the slot, and the owner approves, the existing "verified payment cannot be matched" path flags **Needs resolution**. The owner then reschedules from the Owner Area.
 
 ### 6.6 Receipt storage
 - Store receipt bytes in a private MongoDB collection `paymentReceipts`: `{ _id: fileId, purchaseId, attemptId, contentType, size, sha256, data: Binary, createdAt, deleteAfter }`. Max 5 MB, well under BSON's 16 MB limit. This needs no new infrastructure.

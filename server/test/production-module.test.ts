@@ -116,15 +116,23 @@ async function run(t: TestContext, uri?: string) {
   assert.deepEqual(await (await request('/client/booking/purchases', other)).json(), { items: [] });
 
   // Resetting keeps the account and ends sessions opened with the old password.
-  const reset = await verify(await register('client@example.test', 'another long password'));
+  const reset = await verify(await register('client@example.test', '1234'));
   assert.equal(reset.status, 204);
   const renewed = cookieOf(reset);
   assert.equal((await (await request('/client/session', renewed)).json() as { id: string }).id, session.id);
   assert.equal((await request('/client/session', cookie)).status, 401);
   assert.equal((await login(password)).status, 401);
-  assert.equal((await login('another long password')).status, 204);
+  assert.equal((await login('1234')).status, 204);
   assert.equal((await request('/public/accounts/logout', renewed, {})).status, 204);
   assert.equal((await request('/client/session', renewed)).status, 401);
+
+  // Four characters are enough, so guesses against one account are capped. Resetting the password lifts the cap.
+  assert.equal((await request('/public/accounts/register', '', { email: 'other@example.test', password: '123' })).status, 400);
+  const loginOther = (secret: string) => request('/public/accounts/login', '', { email: 'other@example.test', password: secret });
+  for (let i = 0; i < 10; i++) assert.equal((await loginOther('0000')).status, 401);
+  assert.equal((await loginOther(password)).status, 429);
+  assert.equal((await verify(await register('other@example.test', '4321'))).status, 204);
+  assert.equal((await loginOther('4321')).status, 204);
 
   mailDown = true;
   assert.equal((await request('/public/accounts/register', '', { email: 'down@example.test', password })).status, 503);

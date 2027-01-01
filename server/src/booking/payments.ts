@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { localConflicts } from './availability.js';
-import { BookingError, day, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, day, isExpired, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
   Amount, BookingDependencies, Checkout, PaymentAttempt, PaymentObservation, Purchase, Webhook,
 } from './contracts.js';
@@ -190,9 +190,7 @@ export class Payments<P> {
       ({ receipt: attempt.receipt, replaced } = await storeReceipt(data, attempt, stored, file, uploadedAt, utr));
       attempt.updatedAt = uploadedAt;
       flag(fresh, 'receipt_to_verify');
-      const reviewWindow = this.deps.policy.reviewWindowMinutes ?? 1440;
-      // Review has its own window. A released slot may have been taken by another client.
-      fresh.expiresAt = Math.max(fresh.holdUntil ?? fresh.expiresAt, uploadedAt + reviewWindow * minute);
+      // A released slot may have been taken by another client.
       if (fresh.holdUntil !== undefined && fresh.holdUntil <= uploadedAt) {
         for (const id of fresh.sessionIds) {
           const slot = await data.get('sessions', id);
@@ -208,7 +206,7 @@ export class Payments<P> {
       await data.put('purchases', fresh);
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_received');
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_to_verify');
-      return { receiptUploadedAt: new Date(uploadedAt).toISOString(), expiresAt: new Date(fresh.expiresAt).toISOString() };
+      return { receiptUploadedAt: new Date(uploadedAt).toISOString() };
     }).catch(async error => {
       // A lost commit acknowledgement can hide a saved record. Keep the file if its record exists.
       if (!await this.store.get('receipts', stored.fileId).catch(() => true)) await files!.delete({ key: stored.key }).catch(() => {});
@@ -293,6 +291,10 @@ export class Payments<P> {
       attempt.review = { decision, by, at, ...(note ? { reason: note } : {}) };
       if (purchase.attemptIds.at(-1) === attemptId) {
         purchase.attention = purchase.attention.filter(issue => issue !== 'receipt_to_verify');
+        // The review kept the booking open. Restart its deadline so that a rejected client can upload again.
+        if (purchase.unpaidClosedAt === undefined) {
+          purchase.expiresAt = at + (this.deps.policy.reuploadWindowMinutes ?? 1440) * minute;
+        }
       }
       // Persist the review, the trusted observation, and the side effects in the same transaction.
       const applied = await this.applyObservation(data, observation, true, { attempt, purchase });
@@ -318,7 +320,7 @@ export class Payments<P> {
   }
 
   private checkOpen(purchase: Purchase, now: number) {
-    if (purchase.paidAttemptId || purchase.unpaidClosedAt !== undefined || purchase.expiresAt <= now) {
+    if (purchase.paidAttemptId || purchase.unpaidClosedAt !== undefined || isExpired(purchase, now)) {
       throw new BookingError(409, 'checkout_closed');
     }
   }
@@ -392,7 +394,7 @@ export class Payments<P> {
     if (refund) flag(purchase, 'refund');
     if (attempt.status === 'successful' && !purchase.paidAttemptId) {
       purchase.paidAttemptId = attempt._id;
-      if (purchase.expiresAt <= this.now() || purchase.unpaidClosedAt !== undefined) {
+      if (isExpired(purchase, this.now()) || purchase.unpaidClosedAt !== undefined) {
         flag(purchase, 'paid_after_expiry_or_cancellation');
         for (const id of purchase.sessionIds) {
           const session = await data.get('sessions', id);

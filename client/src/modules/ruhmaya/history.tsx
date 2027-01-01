@@ -16,7 +16,7 @@ type Preference = {
     { kind: 'ai'; workflowId: string; inferenceId: string };
 };
 type Session = {
-  sessionId: string; purchaseId: string; serviceId: string; startsAt: string | null; timeZone: string | null; status: string;
+  sessionId: string; purchaseId: string; bookingNumber?: string; serviceId: string; startsAt: string | null; timeZone: string | null; status: string;
   summary: { summaryId: string; status: string; keyPoints: string[]; nextSteps: string[]; updatedAt: number } | null;
   sharedNextSteps?: string[]; pendingNextSteps: { followUpId: string; status: string; nextStep: string }[];
   recordings: { recordingId: string; status: string }[];
@@ -46,11 +46,12 @@ function Appointments({ history, audience }: { history: History; audience: 'owne
   return <div className="rm-stack">
     {!groups.size && <Panel title="Appointments"><p>No appointments are available.</p></Panel>}
     {[...groups].map(([purchaseId, sessions]) => {
-      const booking = audience === 'owner' ? paths.ownerBooking(purchaseId) : paths.bookingResult(purchaseId);
+      const number = sessions[0].bookingNumber ?? purchaseId;
+      const booking = audience === 'owner' ? paths.ownerBooking(number) : paths.bookingResult(number);
       const payments = history.payments.filter(payment => payment.purchaseId === purchaseId);
       return <Panel key={purchaseId} title={formatStatus(sessions[0].serviceId) + ' · ' + sessions.length + (sessions.length === 1 ? ' session' : ' sessions')}
         actions={navigation.available(booking) && <ActionLink href={booking} tone="secondary">Open booking</ActionLink>}>
-        <p className="rm-muted">Purchase {purchaseId}</p>
+        <p className="rm-muted">Booking {number}</p>
         <ol className="rm-session-list">{sessions.map((session, index) => {
           const tools = paths.sessionTools(session.sessionId);
           return <li key={session.sessionId} className="rm-stack">
@@ -66,8 +67,8 @@ function Appointments({ history, audience }: { history: History; audience: 'owne
             </details>}
             <Points title="Shared next steps" points={session.sharedNextSteps}/>
             <Points title="Pending next steps" points={session.pendingNextSteps.map(step => step.nextStep + ' · ' + formatStatus(step.status))}/>
-            {session.recordings.length > 0 && <Facts items={session.recordings.map(recording =>
-              ['Recording ' + recording.recordingId, formatStatus(recording.status)])}/>}
+            {session.recordings.length > 0 && <Facts items={session.recordings.map((recording, index) =>
+              ['Recording ' + (index + 1), formatStatus(recording.status)])}/>}
             {audience === 'owner' && navigation.available(tools) && <div className="rm-actions">
               <ActionLink href={tools} tone="secondary">Open session tools</ActionLink>
             </div>}
@@ -75,7 +76,7 @@ function Appointments({ history, audience }: { history: History; audience: 'owne
         })}</ol>
         {payments.length > 0 && <section className="rm-stack">
           <h3>Payments</h3>
-          <Facts items={payments.map(payment => [payment.paymentId, money(payment.amountMinor, payment.currency) + ' · ' + formatStatus(payment.status)])}/>
+          <Facts items={payments.map((payment, index) => ['Payment ' + (index + 1), money(payment.amountMinor, payment.currency) + ' · ' + formatStatus(payment.status)])}/>
         </section>}
       </Panel>;
     })}

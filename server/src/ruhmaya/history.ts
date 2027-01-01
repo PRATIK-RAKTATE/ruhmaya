@@ -11,7 +11,7 @@ import type { Submissions } from './submissions.js';
 type ClientSource = { clientId: string };
 type SessionSource = ClientSource & { sessionId: string };
 export type Appointment = SessionSource & {
-  purchaseId: string; serviceId: OfferId; startsAt: string | null; timeZone: string | null; status: string;
+  purchaseId: string; bookingNumber?: string; serviceId: OfferId; startsAt: string | null; timeZone: string | null; status: string;
 };
 export type Payment = ClientSource & {
   purchaseId: string; paymentId: string; amountMinor: number; currency: string; status: string;
@@ -82,12 +82,12 @@ export class UserContext {
     ]);
     const purchases = new Set(appointments.map(appointment => appointment.purchaseId));
     const staff = actor.kind === 'staff';
-    const sessions = appointments.map(({ sessionId, purchaseId, serviceId, startsAt, timeZone, status }) => {
+    const sessions = appointments.map(({ sessionId, purchaseId, bookingNumber, serviceId, startsAt, timeZone, status }) => {
       const sameSession = (record: SessionSource) => record.clientId === clientId && record.sessionId === sessionId;
       const sourceSummary = summaries?.find(sameSession);
       const summary = staff || sourceSummary?.clientVisible === true ? sourceSummary : undefined;
       return {
-        sessionId, purchaseId, serviceId, startsAt, timeZone, status,
+        sessionId, purchaseId, ...(bookingNumber && { bookingNumber }), serviceId, startsAt, timeZone, status,
         summary: summary ? {
           summaryId: summary.summaryId, status: summary.status, keyPoints: summary.keyPoints,
           nextSteps: summary.nextSteps, updatedAt: summary.updatedAt

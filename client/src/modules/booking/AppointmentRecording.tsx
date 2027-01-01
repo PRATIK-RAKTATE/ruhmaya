@@ -6,17 +6,16 @@ import type { ApiRequest } from './contracts.js';
 import { errorMessage, useCommand, useRead } from './support.js';
 import { Banner, ReadFeedback } from './ui.js';
 
-type Role = 'client' | 'instructor';
 type Consent = { status: 'pending' | 'granted' | 'withdrawn' };
 type ConsentView = { client: Consent; instructor: Consent; recorderAvailable: boolean };
 
-export function AppointmentRecording({ sessionId, role, request }: { sessionId: string; role: Role; request: ApiRequest }) {
-  const endpoint = bookedConsentEndpoint(sessionId, role === 'client' ? 'client' : 'owner');
+export function AppointmentRecording({ sessionId, request }: { sessionId: string; request: ApiRequest }) {
+  const endpoint = bookedConsentEndpoint(sessionId, 'owner');
   const load = useCallback((signal: AbortSignal) => request<ConsentView>(endpoint, { signal }), [request, endpoint]);
   const read = useRead(load);
   const command = useCommand();
   const [error, setError] = useState<unknown>();
-  const decision = read.data?.[role].status;
+  const decision = read.data?.instructor.status;
   return <section className="booking-stack booking-recording" aria-label="Appointment recording">
     <h3>Appointment recording</h3>
     <ReadFeedback loading={!read.data && read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={read.refresh} label="recording consent"/>
@@ -30,9 +29,9 @@ export function AppointmentRecording({ sessionId, role, request }: { sessionId: 
         }, setError);
       }}>{decision === 'granted' ? 'Withdraw my consent' : 'Give my recording consent'}</Action></div>
       <Banner error={error ? errorMessage(error) : undefined}/>
-      {role === 'instructor' && (read.data?.recorderAvailable
+      {read.data?.recorderAvailable
         ? <CapturePanel key={sessionId} sessionId={sessionId}/>
-        : <p role="status">Private recording is unavailable for this appointment.</p>)}
+        : <p role="status">Private recording is unavailable for this appointment.</p>}
     </>}
   </section>;
 }
