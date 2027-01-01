@@ -379,6 +379,6 @@ Please upload your receipt again:
 
 https://ruhmaya.example/booking/pay/RUH0001
 
-Your slot is held until 12:15.
+Your slot is held until 4 January 2027 at 12:15 pm IST.
 
 Team RUHMAYA

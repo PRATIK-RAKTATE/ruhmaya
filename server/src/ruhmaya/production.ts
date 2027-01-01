@@ -34,8 +34,9 @@ export const configureRuhmaya: ConfigureRuhmaya = env => {
   // Without these, createRuhmayaApp stops startup and names the missing setting.
   const mail = calendar && from
     ? createGmailMail({ from, accessToken: createCalendarTokenProvider(calendar.credentials) }) : undefined;
+  const { secure, origin } = loadRuhmayaServerConfig(env);
   const { clientEmail, ...accounts } = clientAccounts({
-    secure: loadRuhmayaServerConfig(env).secure,
+    secure, origin,
     async send(draft) {
       if (!mail) throw new Error('No mail provider');
       await mail.send({ ...draft, id: randomUUID() }, AbortSignal.timeout(15_000));

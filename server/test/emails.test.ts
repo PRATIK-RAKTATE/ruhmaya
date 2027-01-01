@@ -4,8 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createBooking, day, minute } from '../src/booking/index.js';
 import type { Draft, Notice, PaymentAttempt, PaymentNotice, PaymentNoticeKind } from '../src/booking/index.js';
+import { emailLogoPath } from '../src/booking/email-layout.js';
 import { ruhmayaNotices } from '../src/booking/ruhmaya-notices.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
+import { verificationEmail } from '../src/ruhmaya/client-accounts.js';
 import { schedule, setup, signed, start } from './fixtures/booking.js';
 
 const origin = 'https://ruhmaya.example';
@@ -146,7 +148,7 @@ test('online confirmation has the Meet link and no address; in-person has the ad
   assert.ok(inPerson.text.includes(address));
   assert.doesNotMatch(inPerson.text + inPerson.html, /Google Meet/);
   for (const draft of [online, inPerson]) assert.match(draft.text, /10:30 am IST/);
-  assert.ok(online.html?.includes(`<a href="${meet}">`));
+  assert.ok(online.html?.includes(`<a href="${meet}"`));
 });
 
 test('confirmation goes to the client and a copy to the owner; reminders go to the client only', async () => {
@@ -300,6 +302,46 @@ test('old payment records and email rendering failures can be saved without roll
   assert.equal(failed.failure, 'notice_configuration_invalid');
 });
 
+test('the verification email keeps its plain text and shows the code on its own', () => {
+  const draft = verificationEmail(origin, '048213');
+  assert.equal(draft.subject, 'Your RUHMAYA verification code');
+  assert.equal(draft.text, 'Your RUHMAYA verification code is 048213.\n\nEnter it on the RUHMAYA website within 15 minutes to set your password and sign in.\n\nIf you did not ask for this, ignore this email. Do not share the code with anyone.');
+  assert.match(draft.html, />048213<\/td>/);
+});
+
+test('every HTML email uses the shared layout, small enough for Gmail, with web links only', async () => {
+  const drafts = [...await reviewDrafts(), ['Verification code', verificationEmail(origin, '048213')] as const];
+  for (const [label, { html = '' }] of drafts) {
+    assert.match(html, /^<!DOCTYPE html>\n<html lang="en">/, label);
+    assert.ok(html.includes(`<img src="${origin}${emailLogoPath}" width="240" alt="RUHMAYA"`), label);
+    assert.ok(Buffer.byteLength(html) < 40_000, label);
+    assert.doesNotMatch(html, /<script|<form|<link|@import|\son\w+=/i, label);
+    for (const [, href] of html.matchAll(/href="([^"]*)"/g)) assert.match(href, /^https:\/\//, label);
+  }
+  // Emails already sent keep loading this file, so it must stay in the build, unchanged, under this name.
+  const logo = await readFile(new URL('../../client/public' + emailLogoPath.replace('/_ruhmaya', ''), import.meta.url));
+  assert.equal(createHash('sha256').update(logo).digest('hex'), 'b54b2a0e9865e29c94ae67651bf4c32c08508b69dccc075e34152818bc67f861');
+});
+
+test('visitor and owner input cannot add markup or links to an email', async () => {
+  const hostile = `"><img src=x onerror=alert(1)><a href='https://evil.example'>&`;
+  const unsafe = ruhmayaNotices({ origin, ownerEmail, address: async () => hostile });
+  const drafts = [
+    ...(await unsafe.notices({ ...bookingNotice, serviceName: hostile, programme: hostile, bookingNumber: hostile, visitorEmail: hostile,
+      online: false, onboardingFormPending: true })).map(({ draft }) => draft),
+    ...(await unsafe.notices({ ...bookingNotice, joinUrl: 'https://meet.google.com/"><script>alert(1)</script>' })).map(({ draft }) => draft),
+    unsafe.paymentNotice({ ...verifyNotice, serviceName: hostile, visitorEmail: hostile, bookingNumber: hostile }),
+    unsafe.paymentNotice({ ...paymentDetails, kind: 'payment_rejected', reason: hostile, heldUntil: start, bookingNumber: hostile }),
+  ];
+  for (const { html = '' } of drafts) {
+    assert.equal(html.match(/<img/g)?.length, 1);
+    assert.doesNotMatch(html, /<script|<a href='/);
+    for (const [, href] of html.matchAll(/<a href="([^"]*)"/g)) assert.match(href, /^https:\/\/(?:ruhmaya\.example|meet\.google\.com)\//);
+  }
+  const [{ draft }] = await templates.notices({ ...bookingNotice, joinUrl: 'javascript:alert(1)' });
+  assert.doesNotMatch(draft.text + draft.html, /javascript:/);
+});
+
 async function reviewDrafts() {
   const bookingTemplates = [
     ['Online confirmation with Meet', bookingNotice],
@@ -330,7 +372,7 @@ async function reviewDrafts() {
 test('no email text contains refund or cancellation policy words', async () => {
   for (const [, draft] of await reviewDrafts()) {
     assert.match(draft.text, /Team RUHMAYA$/);
-    assert.match(draft.html!, /<p>Team RUHMAYA<\/p>(?:\s*<\/div>)?$/);
+    assert.match(draft.html!, />Team RUHMAYA<\/p>/);
     assert.doesNotMatch(`${draft.subject}\n${draft.text}\n${draft.html}`, /refund|cancel|\bpolicy\b/i);
   }
 });
