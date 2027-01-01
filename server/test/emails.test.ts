@@ -30,7 +30,7 @@ const receiptNotice: PaymentNotice = {
   ...paymentDetails, kind: 'receipt_received', reference: 'RM-ABC234',
   firstSessionStart: start, uploadedAt: Date.parse('2027-01-01T06:00:00Z'),
 };
-const verifyNotice: PaymentNotice = { ...paymentDetails, kind: 'receipt_to_verify', reference: 'RM-ABC234' };
+const verifyNotice: PaymentNotice = { ...paymentDetails, kind: 'receipt_to_verify', reference: 'RM-ABC234', firstSessionStart: start };
 const rejectedNotice: PaymentNotice = {
   ...paymentDetails, kind: 'payment_rejected', reason: 'The amount on the receipt is different.',
   heldUntil: Date.parse('2027-01-04T06:45:00Z'),
@@ -321,7 +321,7 @@ async function reviewDrafts() {
   }
   drafts.push(
     ['Receipt received · Client', templates.paymentNotice(receiptNotice)],
-    ['Receipt to verify · Owner', templates.paymentNotice(verifyNotice)],
+    ['New booking to verify · Owner', templates.paymentNotice(verifyNotice)],
     ['Payment rejected · Client', templates.paymentNotice(rejectedNotice)],
   );
   return drafts;

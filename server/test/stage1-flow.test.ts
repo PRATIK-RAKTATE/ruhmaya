@@ -271,7 +271,8 @@ async function onlineFlow(f: Fixture, { serviceId = 'clarity-online', concurrent
   const queue = await json(await f.request(staffApi + '/purchases?status=to_verify', { headers: f.owner }), 200);
   assert(queue.items.some((item: { purchaseId: string }) => item.purchaseId === purchaseId));
   assert(f.mail.some(message => message.to === clientEmail && message.subject === "We've received your payment receipt"));
-  assert(f.mail.some(message => message.to === ownerEmail && message.subject.includes(reference)));
+  assert(f.mail.some(message => message.to === ownerEmail && /^New session booking – .+ IST$/.test(message.subject) &&
+    message.text.includes(reference)));
   const receipt = await f.request(f.staffPath(purchaseId) + '/attempts/' + attemptId + '/receipt', { headers: f.owner });
   assert.equal(receipt.status, 200);
   assert.equal(receipt.headers.get('cache-control'), 'private, no-store');
