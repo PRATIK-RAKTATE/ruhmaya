@@ -12,6 +12,7 @@ import { createRecordingConsentFeature } from '../src/recording-consent/routes.j
 import { RecordingConsentStore } from '../src/recording-consent/store.js';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import type { RuhmayaOptions } from '../src/ruhmaya/app.js';
+import { Access } from '../src/ruhmaya/access.js';
 import type { Principal } from '../src/ruhmaya/access.js';
 import type { HistorySources } from '../src/ruhmaya/history.js';
 import { Problem } from '../src/ruhmaya/http.js';
@@ -21,6 +22,7 @@ import { hashStaffPassword } from '../src/ruhmaya/staff.js';
 import { loadSubmissionPolicy } from '../src/ruhmaya/submissions.js';
 
 const password = 'a test password used only in this fixture';
+const mongoUri = process.env.RUHMAYA_TEST_MONGODB_URI;
 const identities = hashStaffPassword(password).then(passwordHash => JSON.stringify([
   { id: 'owner', role: 'owner', username: 'owner', passwordHash },
   { id: 'assigned', role: 'instructor', username: 'assigned', passwordHash },
@@ -422,6 +424,70 @@ test('history shows four appointments and source corrections under current permi
   await assert.rejects(services.context.read(delegated, otherId), /Access denied/);
 });
 
+test('clients are numbered in order, and a client number opens the same pages under the same permissions', async t => {
+  const { call, signIn, services } = await fixture(t, { env: { RUHMAYA_SUBMISSION_POLICY: submissionPolicy } });
+  const first = await services.access.registerClient();
+  assert.equal(await services.access.registerClient(first), first);
+  const later = await Promise.all([1, 2, 3].map(() => services.access.registerClient()));
+  assert.deepEqual(await Promise.all([first, ...later].map(id => services.access.clientNumber(id))),
+    ['RUHCL0001', 'RUHCL0002', 'RUHCL0003', 'RUHCL0004']);
+
+  const owner = await signIn('owner'), instructor = await signIn('assigned');
+  const path = (client: string, page = '/history') => '/api/owner/clients/' + client + page;
+  const byId = await (await call(path(first), 'GET', undefined, owner)).json();
+  assert.equal(byId.clientId, first);
+  assert.equal(byId.clientNumber, 'RUHCL0001');
+  for (const number of ['RUHCL0001', 'ruhcl0001']) {
+    assert.deepEqual(await (await call(path(number), 'GET', undefined, owner)).json(), byId);
+  }
+  assert.equal((await call(path('RUHCL0099'), 'GET', undefined, owner)).status, 404);
+  assert.equal((await call(path('RUHCL'), 'GET', undefined, owner)).status, 400);
+
+  // An instructor cannot tell another client's number from one that was never used.
+  const answer = async (number: string) => {
+    const response = await call(path(number), 'GET', undefined, instructor);
+    return [response.status, (await response.json()).error.code];
+  };
+  assert.deepEqual(await answer('RUHCL0001'), [403, 'FORBIDDEN']);
+  assert.deepEqual(await answer('RUHCL0099'), [403, 'FORBIDDEN']);
+  assert.equal((await call(path('RUHCL0001', '/assignment'), 'PUT', { instructorId: 'assigned' }, owner)).status, 200);
+  assert.equal((await call(path('RUHCL0001'), 'GET', undefined, instructor)).status, 200);
+
+  const { intakeId } = await (await call('/api/public/intake', 'POST', validIntake)).json();
+  assert.equal((await (await call('/api/owner/intakes/' + intakeId, 'GET', undefined, owner)).json()).clientNumber, 'RUHCL0005');
+});
+
+test('MongoDB numbers existing clients once, oldest first, and continues for new ones', { skip: !mongoUri }, async t => {
+  const connection = await MongoClient.connect(mongoUri!);
+  const db = connection.db('ruhmaya_client_number_' + randomUUID().replaceAll('-', ''));
+  t.after(async () => { try { await db.dropDatabase(); } finally { await connection.close(); } });
+  const clients = db.collection<{ _id: string; createdAt: number; number?: number }>('ruhmaya_clients');
+  const old = (_id: string, createdAt: number) => ({ _id, createdAt, instructorId: null, assignmentId: 'kept-' + _id });
+  const before = [old('c', 300), old('b', 200), old('a', 200), old('d', 100)];
+  await clients.insertMany(structuredClone(before));
+  const start = async () => {
+    const records = new Records(db), access = new Access(records);
+    await records.ready();
+    await access.initialize();
+    return access;
+  };
+  const processes = await Promise.all([1, 2, 3].map(start));
+  const numbers = async () => Object.fromEntries((await clients.find().toArray()).map(client => [client._id, client.number]));
+  assert.deepEqual(await numbers(), { d: 1, a: 2, b: 3, c: 4 });
+  for (const record of before) {
+    const { number: _, ...rest } = (await clients.findOne({ _id: record._id }))!;
+    assert.deepEqual(rest, record);
+  }
+  const added = await Promise.all(processes.map(access => access.registerClient()));
+  assert.deepEqual((await Promise.all(added.map(id => processes[0].clientNumber(id)))).sort(), ['RUHCL0005', 'RUHCL0006', 'RUHCL0007']);
+
+  // An older build, running after a rollback, adds clients without numbers. The next start continues the sequence.
+  await clients.insertMany([old('f', 600), old('e', 500)]);
+  await start();
+  const all = await numbers();
+  assert.deepEqual([all.e, all.f], [8, 9]);
+});
+
 test('private chat preserves order and idempotency and checks the live assignment', async t => {
   const clientId = randomUUID();
   const otherId = randomUUID();
@@ -467,7 +533,6 @@ test('private chat preserves order and idempotency and checks the live assignmen
   assert.deepEqual(nextHistory.items, []);
 });
 
-const mongoUri = process.env.RUHMAYA_TEST_MONGODB_URI;
 test('manual Meet consent runs only in local development and simulates both roles without Booking', async t => {
   const env = {
     NODE_ENV: 'development',

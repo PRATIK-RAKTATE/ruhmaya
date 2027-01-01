@@ -274,6 +274,7 @@ export class Booking<P> {
     }));
     return {
       purchaseId, bookingNumber: bookingNumber(purchase), service: purchase.service, clientId: purchase.buyer.clientId,
+      clientNumber: purchase.buyer.clientId && await this.deps.access.clientNumber?.(purchase.buyer.clientId),
       reference: stored.attempts.at(-1)?.reference ?? paymentReference(purchaseId),
       format: purchase.service.online ? 'online' : 'in_person',
       ...(stored.current.instructorId ? { instructorId: stored.current.instructorId } : {}),

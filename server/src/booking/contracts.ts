@@ -54,6 +54,8 @@ export type Access<P> = {
   instructor?(clientId: string): Promise<string | undefined>;
   isInstructor?(instructorId: string): boolean;
   approvedEmail?(principal: P, source: MailSource, draft: Draft, target: Target): Promise<boolean>;
+  /** The number staff know a client by, such as RUHCL0001. */
+  clientNumber?(clientId: string): Promise<string | undefined>;
   staffLinks?(principal: P, target: Target & { intakeId?: string }): Promise<unknown>;
 };
 

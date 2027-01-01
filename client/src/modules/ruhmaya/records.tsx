@@ -11,7 +11,7 @@ type Kind = 'intakes' | 'enquiries';
 type Delivery = { state: 'pending' | 'accepted' | 'delivered' | 'failed' | 'unconfigured'; code?: string };
 type RecordBase = { _id: string; createdAt: number; expiresAt?: string; delivery: Delivery; canDelete?: boolean };
 type Intake = RecordBase & {
-  kind: 'intake'; clientId: string; serviceId: string; formVersion: string;
+  kind: 'intake'; clientId: string; clientNumber?: string; serviceId: string; formVersion: string;
   consent: { acceptedAt: number; wording: string }; answers: Record<string, IntakeAnswer>;
 };
 type Enquiry = RecordBase & { kind: 'enquiry'; name: string; email: string; areaOfInterest: string; message: string };
@@ -84,7 +84,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
               ['Consent recorded', dateTime(record.consent.acceptedAt)]
             ] as [string, string][])
           ]}/>
-          {record.kind === 'intake' && <div className="rm-actions"><ActionLink href={paths.staffHistory(record.clientId)} tone="secondary">Open client history</ActionLink></div>}
+          {record.kind === 'intake' && <div className="rm-actions"><ActionLink href={paths.staffHistory(record.clientNumber ?? record.clientId)} tone="secondary">Open client history</ActionLink></div>}
         </Panel>
         {record.kind === 'intake' && <div className="rm-rec-answers"><Panel title="Intake answers">
           {Object.keys(record.answers).length ? <Facts items={Object.entries(record.answers).map(([key, value]) =>

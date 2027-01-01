@@ -77,6 +77,7 @@ export interface StaffPurchase {
   bookingNumber: string;
   service: { id: string; name: string; sessionCount: number };
   clientId?: string;
+  clientNumber?: string;
   instructorId?: string;
   expiresAt: string;
   paidAttemptId?: string;

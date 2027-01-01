@@ -405,6 +405,7 @@ test('only the owner can cancel a confirmed session, and only before it starts',
   assert.deepEqual((await f.detail(purchaseId)).sessions[0].changes, { cancel: false, reschedule: false });
   assert((await f.review(purchaseId, attemptId)).ok);
   await f.drain();
+  assert.equal((await f.detail(purchaseId)).clientNumber, 'RUHCL0001');
   const [session] = (await f.detail(purchaseId)).sessions;
   assert.deepEqual(session.changes, { cancel: true, reschedule: false });
   assert.deepEqual((await f.result(purchaseId)).sessions[0].changes, { cancel: false, reschedule: false });

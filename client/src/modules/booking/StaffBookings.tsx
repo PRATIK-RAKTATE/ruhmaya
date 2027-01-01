@@ -196,8 +196,9 @@ function BookingDetail({ purchaseId, integration, request }: {
       <div className="booking-two-column booking-result">
         <section className="booking-stack">
           <h2>Appointments</h2>
+          {purchase.clientNumber && <p>Client {purchase.clientNumber}</p>}
           {purchase.clientId && integration.historyPath && <div>
-            <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientId)}>Client history</a>
+            <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientNumber ?? purchase.clientId)}>Client history</a>
           </div>}
           {purchase.sessions.map((session, index) => <StaffSession key={session.sessionId + ':' + session.revision} session={session}
             number={index + 1} integration={integration} purchase={purchase} request={request} onChanged={refresh} busy={command.busy}
@@ -350,7 +351,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
         <div className="booking-actions">
           {canRetry && !calendarProblem && <Action tone="secondary" disabled={busy} onClick={onRetry}>Retry Calendar / Meet</Action>}
           {intakeId && (integration.intakePath ? <a className="rm-action rm-action--secondary" href={integration.intakePath(intakeId)}>Linked intake</a> :
-            purchase.clientId && integration.historyPath && <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientId)}>Linked intake in client history</a>)}
+            purchase.clientId && integration.historyPath && <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientNumber ?? purchase.clientId)}>Linked intake in client history</a>)}
           {integration.sessionToolsPath && <a className="rm-action rm-action--secondary" href={integration.sessionToolsPath(session.sessionId)}>Session tools</a>}
         </div>
         {session.email && <div className="booking-stack booking-compact">
