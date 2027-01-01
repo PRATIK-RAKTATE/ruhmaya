@@ -1,0 +1,85 @@
+/* Owner schedule page: aligned settings and compact weekly rows. */
+.rm-sched-form.rm-sched-form { gap: 28px; }
+
+.rm-sched-settings { display: grid; gap: 20px 28px; }
+.rm-sched-settings .rm-field-hint { margin: 0; line-height: 1.45; }
+
+.rm-sched-hours { display: grid; gap: 10px; max-width: 46rem; min-width: 0; }
+.rm-sched-cols { display: none; }
+.rm-sched-hours .rm-sched-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding: 14px;
+  border: 1px solid var(--rm-line);
+  border-radius: 12px;
+  background: var(--rm-bg);
+}
+.rm-sched-row > :first-child { grid-column: 1 / -1; }
+.rm-sched-row input { font-variant-numeric: tabular-nums; }
+
+.rm-sched-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rm-line);
+}
+.rm-sched-save p { flex: 1 1 14rem; margin: 0; color: var(--rm-muted); font-size: .9rem; }
+
+@media (min-width: 700px) {
+  .rm-sched-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Label, hint and input share row tracks, so inputs line up across a pair. */
+  .rm-sched-settings > .rm-field { grid-row: span 3; grid-template-rows: subgrid; row-gap: .35rem; }
+
+  .rm-sched-cols, .rm-sched-hours .rm-sched-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 3rem;
+    gap: 12px;
+  }
+  .rm-sched-cols { color: var(--rm-muted); font-size: .86rem; font-weight: 600; }
+  .rm-sched-hours .rm-sched-row { align-items: center; padding: 0; border: 0; border-radius: 0; background: none; }
+  .rm-sched-row > :first-child { grid-column: auto; }
+  /* Headings replace the repeated labels visually; each input keeps its own. */
+  .rm-sched-row .rm-field { position: relative; gap: 0; }
+  .rm-sched-row .rm-field > label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Section titles outrank the field labels; a rule separates the two sections. */
+.rm-sched-form.rm-sched-form legend { width: 100%; font-size: 1.25rem; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; }
+.rm-sched-form.rm-sched-form fieldset + fieldset legend { padding-top: 26px; border-top: 1px solid var(--rm-line); }
+
+.rm-sched-week { display: grid; gap: 20px 28px; align-items: start; min-width: 0; }
+.rm-sched-week-main { display: grid; gap: 14px; min-width: 0; }
+.rm-sched-glance {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--rm-line);
+  border-radius: 12px;
+  background: var(--rm-card-tint);
+  overflow-wrap: anywhere;
+}
+.rm-sched-glance p { margin: 0; }
+.rm-sched-glance .rm-sched-glance-title { font-weight: 650; }
+.rm-sched-glance ul { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; font-size: .925rem; line-height: 1.45; }
+.rm-sched-glance .rm-sched-glance-hours { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rm-sched-glance .rm-sched-glance-note { color: var(--rm-muted); font-size: .86rem; }
+
+/* Calendar and instructor panels sit back from the main form. */
+.rm-sched-secondary.rm-sched-secondary { background: transparent; }
+.rm-sched-secondary.rm-sched-secondary h2 { font-size: 1.1rem; line-height: 1.35; }
+.rm-sched-secondary .booking-facts > div { background: var(--rm-surface); }
+
+@media (min-width: 1000px) {
+  .rm-sched-week { grid-template-columns: minmax(0, 1fr) 18rem; }
+}

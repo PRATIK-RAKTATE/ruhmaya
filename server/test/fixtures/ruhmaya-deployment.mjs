@@ -1,8 +1,7 @@
 // Deterministic adapters for the startup smoke test, and the approved booking configuration example.
 
+import { bookingPolicy } from '../../src/ruhmaya/production.ts';
 import { memoryBucket } from '../../src/storage/bucket.ts';
-
-const week = 7 * 24 * 60 * 60 * 1000;
 
 // Session hours (stage plan §6.9): Monday to Friday, sessions start 12:00, 13:00, 14:00, 15:00 and 16:00 IST.
 // This is stored data, not code: an owner sends it with PUT /api/owner/booking/schedule.
@@ -12,15 +11,7 @@ export const businessSchedule = {
   hours: [1, 2, 3, 4, 5].map(weekday => ({ weekday, startMinute: 720, endMinute: 1020 }))
 };
 
-export const bookingPolicy = {
-  flow: 'pay_before_confirmation_without_hold',
-  unpaidMinutes: 30,
-  maxPaymentAttempts: 3,
-  // Self Discovery: four sessions, each exactly one week after the previous one.
-  programme: ({ operation, proposed }) => operation !== 'create' ||
-    proposed.every((session, index) => session.start - proposed[0].start === index * week),
-  change: () => false
-};
+export { bookingPolicy };
 
 export async function configureRuhmaya(env) {
   const disabledOwner = {

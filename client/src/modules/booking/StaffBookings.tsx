@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, CalendarDays, RefreshCw } from 'lucide-react';
 import { ApiError, api as defaultRequest } from '../ruhmaya/api.js';
 import { Action } from '../ruhmaya/ui.js';
 import { staffListStatuses } from './contracts.js';
@@ -13,6 +13,7 @@ import {
   stateLabel, useBookingRefresh, useCommand, useRead,
 } from './support.js';
 import { Banner, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
+import './staff-bookings.css';
 
 async function visiblePage(request: ApiRequest, signal: AbortSignal, status: StaffListStatus, cursor?: string): Promise<BookingPage> {
   const traversed = new Set<string>();
@@ -88,26 +89,33 @@ function BookingList({ request }: { request: ApiRequest }) {
     <PageHeading title="Bookings" action={<Action tone="secondary" disabled={read.loading || command.busy} onClick={refresh}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh bookings
     </Action>}>Review appointments and payment status.</PageHeading>
-    <nav className="booking-filters" aria-label="Booking filters">
+    <nav className="booking-filters rm-sb-filters" aria-label="Booking filters">
       {staffListStatuses.map(value => <button type="button" key={value} className="booking-filter" aria-pressed={status === value}
         disabled={command.busy} onClick={() => select(value)}>{filterLabels[value]}</button>)}
     </nav>
     <ReadFeedback loading={read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={refresh} label="bookings"/>
-    {!read.error && !read.loading && <section className="booking-panel booking-stack" aria-label="Booking list">
-      {!items.length && <p>{status === 'to_verify' ? 'No receipts are waiting for review.' : 'No bookings match this filter.'}</p>}
-      {items.map(item => <article className="booking-list-row" key={item.purchaseId}>
+    {!read.error && !read.loading && <section className="rm-sb-list" aria-label="Booking list">
+      {!items.length && <div className="rm-sb-empty">
+        <CalendarDays size={28} aria-hidden="true"/>
+        <p>{status === 'to_verify' ? 'No receipts are waiting for review.' : 'No bookings match this filter.'}</p>
+        <small>{status === 'to_verify' ? 'New payment receipts will appear here.' : status === 'all' ? 'New bookings will appear here.' : 'Choose another filter to see more bookings.'}</small>
+      </div>}
+      {items.map(item => <article className="rm-sb-row" data-review={item.status === 'to_verify'} key={item.purchaseId}>
         <div>
-          <h2>{item.service.name}</h2>
-          <small>{[item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'), money(item.payment.amountMinor, item.payment.currency),
+          <h2 className="rm-sb-title">{item.service.name}</h2>
+          <small className="rm-sb-meta">{[item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'),
             `${item.sessions.length} ${item.sessions.length === 1 ? 'session' : 'sessions'}`, item.sessions[0]?.instructorId].filter(Boolean).join(' · ')}</small>
           {item.status === 'to_verify' && item.receiptUploadedAt && <ReceiptAge uploadedAt={item.receiptUploadedAt} now={now}/>}
         </div>
-        <div>{item.sessions[0] && <TimeRange {...item.sessions[0]}/>}</div>
-        <div className="booking-actions">
-          <Status value={item.status === 'to_verify' ? 'to_verify' : item.payment.status}/>
-          {!!item.attention.length && item.status !== 'to_verify' && <Status value="staff_attention"/>}
-          {item.sessions[0] && <Status value={item.sessions[0].status}/>}
-          {item.sessions[0]?.status === 'confirmed' && item.sessions[0].meetStatus !== 'not_requested' && <Status value={item.sessions[0].meetStatus}/>}
+        <div className="rm-sb-when">{item.sessions[0] && <TimeRange {...item.sessions[0]}/>}</div>
+        <div className="rm-sb-money">
+          <strong className="rm-sb-amount">{money(item.payment.amountMinor, item.payment.currency)}</strong>
+          <div className="rm-sb-badges">
+            <Status value={item.status === 'to_verify' ? 'to_verify' : item.payment.status}/>
+            {!!item.attention.length && item.status !== 'to_verify' && <Status value="staff_attention"/>}
+            {item.sessions[0] && <Status value={item.sessions[0].status}/>}
+            {item.sessions[0]?.status === 'confirmed' && item.sessions[0].meetStatus !== 'not_requested' && <Status value={item.sessions[0].meetStatus}/>}
+          </div>
         </div>
         <a className="rm-action rm-action--secondary" href={bookingPaths.staff(item.purchaseId)} aria-label={'Open booking ' + (item.reference ?? item.purchaseId)}>View <ArrowRight size={16}/></a>
       </article>)}
@@ -176,7 +184,7 @@ function BookingDetail({ purchaseId, integration, request }: {
     });
   }
 
-  return <>
+  return <div className="rm-sb-detail">
     <a href={bookingPaths.staff()} className="booking-link">← All bookings</a>
     <PageHeading title={purchase?.service.name ?? 'Booking details'} action={<Action tone="secondary" disabled={read.loading} onClick={read.refresh}>
       <RefreshCw size={16} aria-hidden="true"/> Refresh status
@@ -220,11 +228,15 @@ function BookingDetail({ purchaseId, integration, request }: {
         </section>
         <aside className="booking-panel booking-summary booking-stack">
           <h2>Payment attempts</h2>
-
+          {owner && purchase.payment.some(needsReview) && <div className="rm-sb-callout">
+            <strong>Receipt waiting for review</strong>
+            Open the highlighted attempt to check the payment proof.
+          </div>}
           {!!purchase.attention.length && <div className="booking-attention"><h3>Staff attention</h3>
             <ul>{purchase.attention.map(reason => <li key={reason}>{stateLabel(reason)}</li>)}</ul></div>}
           {!purchase.payment.length && <p>No payment attempts yet.</p>}
-          {purchase.payment.map((payment, index) => <details key={payment.attemptId} className="booking-disclosure">
+          {purchase.payment.map((payment, index) => <details key={payment.attemptId} className="booking-disclosure rm-sb-attempt"
+            data-review={owner && needsReview(payment)}>
             <summary><span>Attempt {index + 1} · {money(payment.amountMinor, payment.currency)}</span><Status value={payment.status}/></summary>
             <div className="booking-stack booking-disclosure-body">
               <small className="break">{payment.attemptId}</small>
@@ -246,8 +258,10 @@ function BookingDetail({ purchaseId, integration, request }: {
         </aside>
       </div>
     </>}
-  </>;
+  </div>;
 }
+
+const needsReview = (payment: StaffPurchase['payment'][number]) => !!payment.receipt && payment.status === 'pending';
 
 const rejectReasons = ['Amount does not match', 'Receipt unclear', 'Payment not received'];
 

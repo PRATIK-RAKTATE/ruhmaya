@@ -1,9 +1,9 @@
 import { SessionOfferings } from './SessionOfferings.js';
 import { Link } from './navigation.js';
-import { CardGrid, CtaBand, FaqList, FounderPortrait } from './brand.js';
-import { NeuralWaves } from './NeuralWaves.js';
-import { MeditatingFigure } from './MeditatingFigure.js';
+import { CardGrid, CtaBand, FaqList, FounderPortrait, Heading, LinkBand, Prose, Section } from './brand.js';
+import { Ring } from './icons.js';
 import { about, faq, home, howWeWork, whyRuhmaya } from './content/index.js';
+import founderPhoto from './assets/founder-snnehaa-johri.webp';
 import './home.css';
 
 // All visitor-facing copy lives once in ./content (verbatim client text, checked by client/test/content.test.mjs).
@@ -12,97 +12,81 @@ const journey = howWeWork.journey;
 const [greeting = '', founderLine] = about.paragraphs[0].split('\n');
 const [, greetingStart, founder, greetingEnd] = /^(.*I’m )(.+?)(\.)$/.exec(greeting) ?? ['', greeting, '', ''];
 function toSessions() {
-  const heading = document.getElementById('sessions-title');
-  heading?.focus({ preventScroll: true });
+  // After the browser's own jump to #sessions, which would otherwise clear the focus again.
+  setTimeout(() => document.getElementById('sessions-title')?.focus({ preventScroll: true }));
 }
 
 export function HomePage() {
-  return <div className="rm-home">
+  return <div className="rm-brand-page">
     <section className="rm-hero" aria-labelledby="home-title">
-      <NeuralWaves variant="hero" className="rm-hero-waves"/>
-      <div className="rm-hero-copy">
-        <h1 id="home-title">{hero.title.replace(/Yourself\.$/, '')}<em>Yourself.</em></h1>
-        <MeditatingFigure/>
-        {hero.paragraphs.map(text => <p key={text}>{text}</p>)}
+      <div className="rm-wrap">
+        <div>
+          <h1 id="home-title">{hero.title.replace(/Yourself\.$/, '')}<em>Yourself.</em></h1>
+          {hero.paragraphs.map(text => <p key={text}>{text}</p>)}
+          <div className="rm-hero-actions">
+            <Link className="rm-btn rm-btn--solid" href="/how-we-work">{hero.buttons.howWeWork}</Link>
+            <a className="rm-btn" href="#sessions" onClick={toSessions}>{hero.buttons.startJourney}</a>
+          </div>
+        </div>
+        <div className="rm-hero-photo">
+          <img src={founderPhoto} width={896} height={1200} alt="Snnehaa Johri, founder of RUHMAYA" fetchPriority="high"/>
+          <Ring/>
+        </div>
       </div>
     </section>
-    {/* Reference "session strip": the client's two hero buttons as gold links. */}
-    <div className="rm-strip">
-      <Link href="/how-we-work">{hero.buttons.howWeWork}</Link>
-      <a href="#sessions" onClick={toSessions}>{hero.buttons.startJourney}</a>
-    </div>
+
+    <Section labelledBy="welcome-title">
+      <div className="rm-split">
+        <Heading id="welcome-title" title={welcome.title}/>
+        <div className="rm-prose">
+          {welcome.paragraphs.map((text, index) =>
+            <p key={text} className={index === welcome.paragraphs.length - 1 ? 'rm-lead' : undefined}>{text}</p>)}
+        </div>
+      </div>
+    </Section>
+
+    {/* Photo slot: the client's realistic (non-AI) photo of an Indian woman goes here once supplied (plan §3.1). */}
+    <LinkBand tone="navy" href="/our-story#philosophy" label={philosophyBanner.button}/>
+
+    <Section labelledBy="founder-title">
+      <div className="rm-about">
+        <FounderPortrait/>
+        <div>
+          <Heading id="founder-title" eyebrow="About Me" title={about.title} rule/>
+          <p className="rm-lead">{greetingStart}<strong>{founder}</strong>{greetingEnd}<br/>{founderLine}</p>
+          <Link className="rm-btn" href="/about">About Me</Link>
+        </div>
+      </div>
+    </Section>
 
     <SessionOfferings/>
 
-    <section className="rm-section rm-home-section rm-welcome" aria-labelledby="welcome-title">
-      <div className="rm-wrap" data-reveal>
-        <h2 id="welcome-title" className="rm-display">{welcome.title}</h2>
-        <div className="rm-intro-copy">
-          {welcome.paragraphs.map((text, index) =>
-            <p key={text} className={index === welcome.paragraphs.length - 1 ? 'rm-welcome-goal' : undefined}>{text}</p>)}
-        </div>
-      </div>
-    </section>
-
-    <section className="rm-band" aria-label={philosophyBanner.button}>
-      {/* Photo slot: the client's realistic (non-AI) photo of an Indian woman goes here once supplied (plan §3.1). */}
-      <NeuralWaves variant="band"/>
-      <Link className="rm-btn" href="/our-story#philosophy">{philosophyBanner.button}</Link>
-    </section>
-
-    <section className="rm-section rm-home-section" aria-labelledby="founder-title">
-      <div className="rm-wrap rm-founder" data-reveal>
+    <Section tone="tint" labelledBy="why-title">
+      <div className="rm-split">
+        <Heading id="why-title" eyebrow={whyRuhmaya.intro.title} title={whyRuhmaya.intro.subtitle}/>
         <div>
-          <p className="rm-eyebrow">About Me</p>
-          <h2 id="founder-title" className="rm-display">{about.title}</h2>
-          <span className="rm-rule" aria-hidden="true"/>
-          <p className="rm-founder-quote">{greetingStart}<strong>{founder}</strong>{greetingEnd}<br/>{founderLine}</p>
-          <Link className="rm-btn" href="/about">About Me</Link>
-        </div>
-        <FounderPortrait/>
-      </div>
-    </section>
-
-    <section className="rm-section rm-home-section rm-panel-section" aria-labelledby="why-title">
-      <div className="rm-wrap">
-        <div className="rm-dark-panel" data-reveal>
-          <NeuralWaves variant="band"/>
-          <div>
-            <p className="rm-eyebrow">{whyRuhmaya.intro.title}</p>
-            <h2 id="why-title" className="rm-display">{whyRuhmaya.intro.subtitle}</h2>
-          </div>
-          <div className="rm-prose">
-            {whyRuhmaya.intro.paragraphs.map(text => <p key={text}>{text}</p>)}
-            <Link className="rm-btn" href="/our-story">{whyRuhmaya.intro.link}</Link>
-          </div>
+          <Prose paragraphs={whyRuhmaya.intro.paragraphs}/>
+          <Link className="rm-btn" href="/our-story">{whyRuhmaya.intro.link}</Link>
         </div>
       </div>
-    </section>
+    </Section>
 
-    <section className="rm-section rm-home-section" aria-labelledby="how-we-work">
-      <div className="rm-wrap" data-reveal>
-        <header className="rm-heading">
-          <p className="rm-eyebrow">{journey.eyebrow}</p>
-          <h2 id="how-we-work" className="rm-display" tabIndex={-1}>{journey.title}</h2>
-          <span className="rm-rule" aria-hidden="true"/>
-        </header>
-        <CardGrid items={journey.steps} numbered/>
-        <div className="rm-center"><Link className="rm-btn" href="/how-we-work">How we work</Link></div>
-      </div>
-    </section>
+    <Section labelledBy="how-we-work">
+      <Heading id="how-we-work" eyebrow={journey.eyebrow} title={journey.title}/>
+      <CardGrid items={journey.steps} numbered/>
+      <Link className="rm-btn" href="/how-we-work">How we work</Link>
+    </Section>
 
-    <section className="rm-section rm-home-section" aria-labelledby="faq-title">
-      <div className="rm-wrap rm-narrow" data-reveal>
-        <header className="rm-heading">
-          <h2 id="faq-title" className="rm-display">{faq.title}</h2>
-          <span className="rm-rule" aria-hidden="true"/>
-          <p className="rm-intro">{faq.intro}</p>
-        </header>
-        {/* Teaser: the first 3 FAQ items (plan §3.1). */}
-        <FaqList items={faq.items.slice(0, 3)}/>
-        <div className="rm-center"><Link className="rm-btn" href="/faq">FAQs</Link></div>
+    <Section className="rm-section--ruled" labelledBy="faq-title">
+      <div className="rm-split">
+        <Heading id="faq-title" title={faq.title}><p className="rm-intro">{faq.intro}</p></Heading>
+        <div>
+          {/* Teaser: the first 3 FAQ items (plan §3.1). */}
+          <FaqList items={faq.items.slice(0, 3)}/>
+          <Link className="rm-btn" href="/faq">FAQs</Link>
+        </div>
       </div>
-    </section>
+    </Section>
 
     <CtaBand href="#sessions" onClick={toSessions}/>
   </div>;

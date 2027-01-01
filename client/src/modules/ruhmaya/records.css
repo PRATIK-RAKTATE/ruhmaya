@@ -1,0 +1,52 @@
+/* Owner onboarding form and enquiry records */
+.rm-panel.rm-rec-page:has(> .rm-rec-list) { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.rm-rec-page .rm-rec-list { display: grid; gap: .65rem; margin: 0; padding: 0; list-style: none; }
+.rm-rec-page .rm-rec-list > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, .9fr);
+  gap: .5rem 1.25rem;
+  align-items: start;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--rm-line);
+  border-radius: .75rem;
+  background: var(--rm-surface);
+  overflow-wrap: anywhere;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.rm-rec-page .rm-rec-list > li:hover { border-color: var(--rm-navy); background: var(--rm-card-tint); }
+.rm-rec-page .rm-rec-who a { color: var(--rm-navy); font-size: 1.05rem; font-weight: 700; text-underline-offset: .2em; }
+.rm-rec-page .rm-rec-who a::after { content: ''; position: absolute; inset: 0; border-radius: .75rem; }
+.rm-rec-page .rm-rec-who p { margin: .2rem 0 0; color: var(--rm-muted); font-size: .9rem; }
+.rm-rec-page .rm-rec-list time { color: var(--rm-ink); font-size: .9rem; }
+.rm-rec-page .rm-rec-label { display: block; margin-block-end: .2rem; color: var(--rm-muted); font-size: .78rem; font-weight: 600; }
+
+.rm-rec-page .rm-status { border: 1px solid currentColor; }
+.rm-rec-page .rm-status[data-state="unconfigured"] { border-style: dashed; color: var(--rm-slate); }
+
+.rm-rec-page .rm-rec-empty { display: grid; justify-items: center; gap: .6rem; padding: clamp(1.5rem, 5vw, 3rem) 1rem; text-align: center; }
+.rm-rec-page .rm-rec-empty > p { max-width: 30rem; margin: 0; color: var(--rm-muted); }
+.rm-rec-page .rm-rec-empty > .rm-notice { padding: 0; border: 0; background: transparent; color: var(--rm-navy); font-weight: 600; }
+
+.rm-rec-page .rm-facts dt { font-weight: 600; }
+.rm-rec-page .rm-rec-answers .rm-facts { gap: .75rem; }
+.rm-rec-page .rm-rec-answers .rm-facts > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .35rem;
+  padding: .9rem 1.1rem;
+  border: 0;
+  border-radius: .6rem;
+  background: var(--rm-card-tint);
+}
+.rm-rec-page .rm-rec-answers dt { color: var(--rm-navy); font-size: .92rem; }
+.rm-rec-page .rm-rec-answers dd { max-width: 70ch; margin: 0; font-size: 1rem; line-height: 1.6; }
+
+.rm-rec-page .rm-rec-danger { margin-block-start: 1.5rem; padding-block-start: 1.75rem; border-block-start: 1px solid var(--rm-control); }
+.rm-rec-page .rm-rec-danger .rm-panel { border: 1px solid var(--rm-error); }
+.rm-rec-page .rm-rec-danger h2 { color: var(--rm-error); }
+.rm-rec-page .rm-rec-danger p { overflow-wrap: anywhere; }
+
+@media (max-width: 44rem) {
+  .rm-rec-page .rm-rec-list > li { grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+  .rm-rec-page .rm-actions .rm-action { flex: 1 1 auto; }
+}

@@ -9,13 +9,17 @@ import {
 } from './support.js';
 import { formatZonedInput, parseZonedInput } from './timezone.js';
 import { Banner, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
+import './schedule.css';
 
 const schedulePath = `${staffApi}/schedule`;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const numericFields = [
-  { name: 'stepMinutes', label: 'Time between slot starts (minutes)', min: 5, max: 120 },
-  { name: 'noticeMinutes', label: 'Minimum notice (minutes)', min: 0, max: 259200 },
-  { name: 'horizonDays', label: 'Booking window (days)', min: 1, max: 180 },
+  { name: 'stepMinutes', label: 'Time between slot starts (minutes)', min: 5, max: 120,
+    hint: 'How often a start time is offered. 30 gives 9:00, 9:30, 10:00 when the day starts at 9:00.' },
+  { name: 'noticeMinutes', label: 'Minimum notice (minutes)', min: 0, max: 259200,
+    hint: 'How close to the start time a client can still book. 1440 is one day ahead; 0 is no minimum.' },
+  { name: 'horizonDays', label: 'Booking window (days)', min: 1, max: 180,
+    hint: 'How far ahead clients can book. 30 offers appointments in the next 30 days.' },
 ] as const;
 
 function wallTime(minute: number) {
@@ -27,6 +31,58 @@ function wallMinute(time: string) {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return NaN;
   const [hour, minute] = time.split(':').map(Number);
   return hour * 60 + minute;
+}
+
+function plural(count: number, unit: string) {
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+function duration(minutes: number) {
+  if (minutes % 1440 === 0) return plural(minutes / 1440, 'day');
+  if (minutes % 60 === 0) return plural(minutes / 60, 'hour');
+  return plural(minutes, 'minute');
+}
+
+/* Valid rows only, Monday first, joining neighbouring days that share the same hours. */
+function weeklySummary(hours: readonly { weekday: number; start: string; end: string }[]) {
+  const groups: { first: number; last: number; times: string }[] = [];
+  [1, 2, 3, 4, 5, 6, 0].forEach((weekday, position) => {
+    const ranges = hours.filter(row => row.weekday === weekday && wallMinute(row.end) > wallMinute(row.start))
+      .map(row => `${row.start}–${row.end}`).sort();
+    const times = [...new Set(ranges)].join(', ');
+    if (!times) return;
+    const previous = groups[groups.length - 1];
+    if (previous && previous.last === position - 1 && previous.times === times) previous.last = position;
+    else groups.push({ first: position, last: position, times });
+  });
+  const name = (position: number) => weekdays[(position + 1) % 7].slice(0, 3);
+  return groups.map(group => `${name(group.first)}${group.last > group.first ? `–${name(group.last)}` : ''}, ${group.times}`);
+}
+
+function ScheduleGlance({ hours, numbers }: {
+  hours: readonly { weekday: number; start: string; end: string }[];
+  numbers: Record<(typeof numericFields)[number]['name'], string>;
+}) {
+  const valid = (name: (typeof numericFields)[number]['name']) => {
+    const field = numericFields.find(item => item.name === name)!;
+    const value = Number(numbers[name]);
+    return numbers[name] && Number.isInteger(value) && value >= field.min && value <= field.max ? value : undefined;
+  };
+  const week = weeklySummary(hours);
+  const step = valid('stepMinutes');
+  const notice = valid('noticeMinutes');
+  const horizon = valid('horizonDays');
+  if (!week.length && step === undefined && notice === undefined && horizon === undefined) return null;
+  return <div className="rm-sched-glance">
+    <p className="rm-sched-glance-title">At a glance</p>
+    <ul>
+      {week.map(line => <li className="rm-sched-glance-hours" key={line}>{line}</li>)}
+      {step !== undefined && <li>New start time every {plural(step, 'minute')}</li>}
+      {notice !== undefined && <li>{notice ? `Book at least ${duration(notice)} ahead` : 'No minimum notice'}</li>}
+      {horizon !== undefined && <li>Bookable up to {plural(horizon, 'day')} ahead</li>}
+    </ul>
+    <p className="rm-sched-glance-note">Updates as you edit. Save to apply changes.</p>
+  </div>;
 }
 
 export function SchedulePage({ integration = {} }: { integration?: BookingIntegration }) {
@@ -112,15 +168,15 @@ function ScheduleForm({ schedule, request, onAccessChanged }: {
     });
   }
 
-  return <form className="booking-panel booking-stack" onSubmit={event => { event.preventDefault(); submit(); }}>
+  return <form className="booking-panel booking-stack rm-sched-form" onSubmit={event => { event.preventDefault(); submit(); }}>
     {!configured && <p>Working hours are unconfigured. Add the schedule to open appointment availability.</p>}
     <fieldset disabled={command.busy} className="booking-stack">
       <legend>Schedule settings</legend>
-      <div className="booking-form-grid">
-        <Field label="Business time zone" hint="IANA time zone, for example Asia/Kolkata.">
+      <div className="rm-sched-settings">
+        <Field label="Business time zone" hint="The weekly hours below are in this time zone. Use an IANA name, for example Asia/Kolkata.">
           {props => <input {...props} required value={zone} maxLength={100} onChange={event => setZone(event.target.value)}/>}
         </Field>
-        {numericFields.map(field => <Field label={field.label} key={field.name}>
+        {numericFields.map(field => <Field label={field.label} hint={field.hint} key={field.name}>
           {props => <input {...props} type="number" required step={1} min={field.min} max={field.max} value={numbers[field.name]}
             onChange={event => setNumbers({ ...numbers, [field.name]: event.target.value })}/>}
         </Field>)}
@@ -128,11 +184,14 @@ function ScheduleForm({ schedule, request, onAccessChanged }: {
     </fieldset>
     <fieldset disabled={command.busy} className="booking-stack">
       <legend>Weekly availability</legend>
-      <p className="booking-muted">Enter local wall times in 24-hour format. Use 24:00 for an interval that ends at midnight.</p>
+      <p className="booking-muted">Use 24-hour times, such as 09:00 or 17:30. Use 24:00 for midnight at the end of the day.</p>
+      <div className="rm-sched-week"><div className="rm-sched-week-main">
       {!hours.length && <p>There are no working hours. Clients will see no available appointments.</p>}
+      {hours.length > 0 && <div className="rm-sched-hours">
+      <div className="rm-sched-cols" aria-hidden="true"><span>Day</span><span>Start</span><span>End</span></div>
       {hours.map((row, index) => {
         function change(update: Partial<typeof row>) { setHours(hours.map(item => item.key === row.key ? { ...item, ...update } : item)); }
-        return <div className="booking-hours-row" key={row.key} role="group" aria-label={'Working hours row ' + (index + 1)}>
+        return <div className="booking-hours-row rm-sched-row" key={row.key} role="group" aria-label={'Working hours row ' + (index + 1)}>
           <Field label="Day">{props => <select {...props} value={row.weekday} onChange={event => change({ weekday: Number(event.target.value) })}>
             {weekdays.map((day, number) => <option key={day} value={number}>{day}</option>)}
           </select>}</Field>
@@ -141,13 +200,18 @@ function ScheduleForm({ schedule, request, onAccessChanged }: {
           <Action tone="secondary" type="button" data-square="" aria-label={'Remove hours row ' + (index + 1)} onClick={() => setHours(hours.filter(item => item.key !== row.key))}><Trash2 size={17}/></Action>
         </div>;
       })}
+      </div>}
       <div><Action tone="secondary" type="button" disabled={hours.length >= 50} onClick={() => {
         const key = sequence.current++;
         setHours([...hours, { key, weekday: 0, start: '09:00', end: '17:00' }]);
       }}><Plus size={17} aria-hidden="true"/> Add working hours</Action></div>
+      </div><ScheduleGlance hours={hours} numbers={numbers}/></div>
     </fieldset>
     <Banner error={error || undefined} notice={notice || undefined}/>
-    <div><Action type="submit" disabled={command.busy}>{command.busy ? 'Saving schedule…' : 'Save schedule'}</Action></div>
+    <div className="rm-sched-save">
+      <Action type="submit" disabled={command.busy}>{command.busy ? 'Saving schedule…' : 'Save schedule'}</Action>
+      <p>Saves the settings and weekly availability above.</p>
+    </div>
   </form>;
 }
 
@@ -175,7 +239,7 @@ function CalendarSyncPanel({ request, defaultZone }: { request: ApiRequest; defa
     });
   }
 
-  return <section className="booking-panel booking-stack" aria-label="Google Calendar sync">
+  return <section className="booking-panel booking-stack rm-sched-secondary" aria-label="Google Calendar sync">
     <div className="booking-row">
       <h2>Google Calendar synchronization</h2>
       <div className="booking-actions">
@@ -294,7 +358,7 @@ function InstructorSchedulePanel({ request, defaultZone }: { request: ApiRequest
     }, failure => setError(errorMessage(failure)));
   }
 
-  return <section className="booking-panel booking-stack" aria-label="Instructor availability">
+  return <section className="booking-panel booking-stack rm-sched-secondary" aria-label="Instructor availability">
     <h2>Instructor availability</h2>
     <p className="booking-muted">Restrict an assigned instructor’s available hours or block time off in {effectiveZone}.</p>
     <ReadFeedback loading={directory.loading} error={directory.error ? errorMessage(directory.error) : undefined} retry={directory.refresh} label="instructors"/>
@@ -321,9 +385,11 @@ function InstructorSchedulePanel({ request, defaultZone }: { request: ApiRequest
         </label>
         {useCustomHours && <fieldset disabled={command.busy} className="booking-stack">
           <legend>Instructor weekly hours ({effectiveZone})</legend>
+          {hours.length > 0 && <div className="rm-sched-hours">
+          <div className="rm-sched-cols" aria-hidden="true"><span>Day</span><span>Start</span><span>End</span></div>
           {hours.map((row, index) => {
             const change = (update: Partial<typeof row>) => setHours(hours.map(item => item.key === row.key ? { ...item, ...update } : item));
-            return <div className="booking-hours-row" key={row.key}>
+            return <div className="booking-hours-row rm-sched-row" key={row.key}>
               <Field label="Day">{props => <select {...props} value={row.weekday} onChange={event => change({ weekday: Number(event.target.value) })}>
                 {weekdays.map((day, number) => <option key={day} value={number}>{day}</option>)}
               </select>}</Field>
@@ -332,6 +398,7 @@ function InstructorSchedulePanel({ request, defaultZone }: { request: ApiRequest
               <Action tone="secondary" type="button" data-square="" aria-label={'Remove instructor hours ' + (index + 1)} onClick={() => setHours(hours.filter(item => item.key !== row.key))}><Trash2 size={17}/></Action>
             </div>;
           })}
+          </div>}
           <div><Action tone="secondary" type="button" onClick={() => setHours([...hours, { key: sequence.current++, weekday: 1, start: '09:00', end: '17:00' }])}><Plus size={17} aria-hidden="true"/> Add instructor hours</Action></div>
         </fieldset>}
         <fieldset disabled={command.busy} className="booking-stack">
