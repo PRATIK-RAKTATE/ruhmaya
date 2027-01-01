@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { renderEmail } from '../booking/email-layout.js';
 import type { Draft } from '../booking/contracts.js';
 import { logger } from '../brainer/observe.js';
 import { digest } from '../brainer/security.js';
@@ -47,12 +48,26 @@ function limiter(max: number) {
   };
 }
 
+export function verificationEmail(origin: string, code: string) {
+  const sentence = `Your RUHMAYA verification code is ${code}.`;
+  return renderEmail(origin, {
+    subject: 'Your RUHMAYA verification code', heading: 'Your RUHMAYA verification code', accent: 'verification code', preview: sentence,
+    blocks: [
+      { code, text: sentence },
+      'Enter it on the RUHMAYA website within 15 minutes to set your password and sign in.',
+      'If you did not ask for this, ignore this email. Do not share the code with anyone.'
+    ]
+  });
+}
+
 /**
  * Client accounts in the application database. Registering and resetting a password are the same operation:
  * a code sent to the mailbox proves ownership, then the submitted password becomes the account's password.
  * The response never reveals whether an address already has an account.
  */
-export function clientAccounts({ secure, send }: { secure: boolean; send(draft: Draft): Promise<unknown> }) {
+export function clientAccounts({ secure, origin = 'https://ruhmaya.life', send }: {
+  secure: boolean; origin?: string; send(draft: Draft): Promise<unknown>;
+}) {
   const cookieName = secure ? '__Host-ruhmaya_client' : 'ruhmaya_client';
   const cookie = { path: '/', httpOnly: true, sameSite: 'lax' as const, secure };
   const dummyHash = 'scrypt:' + randomBytes(16).toString('hex') + ':' + randomBytes(32).toString('hex');
@@ -136,8 +151,7 @@ export function clientAccounts({ secure, send }: { secure: boolean; send(draft: 
     try {
       await send({
         to: input.email,
-        subject: 'Your RUHMAYA verification code',
-        text: `Your RUHMAYA verification code is ${code}.\n\nEnter it on the RUHMAYA website within 15 minutes to set your password and sign in.\n\nIf you did not ask for this, ignore this email. Do not share the code with anyone.`
+        ...verificationEmail(origin, code)
       });
     } catch {
       logger.error({ event: 'client_verification_email_failed' });

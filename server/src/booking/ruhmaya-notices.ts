@@ -1,9 +1,10 @@
 import { sessionFlow } from './session-flow.js';
-import type { Draft, Notice, PaymentNotice } from './contracts.js';
+import { renderEmail } from './email-layout.js';
+import type { Block, EmailContent } from './email-layout.js';
+import type { Notice, PaymentNotice } from './contracts.js';
 
 const timeZone = 'Asia/Kolkata';
 const dateTime = new Intl.DateTimeFormat('en-IN', { timeZone, dateStyle: 'long', timeStyle: 'short' });
-const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const workingTime = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', hour: 'numeric', hourCycle: 'h23' });
 const meetToFollow = 'Your Google Meet link will follow in a separate email.';
 
@@ -31,46 +32,14 @@ function inWorkingHours(uploadedAt: number) {
   return weekday !== 'Sat' && weekday !== 'Sun' && hour >= 12 && hour < 17;
 }
 
-function escapeHtml(text: string) {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-}
-
-function render(subject: string, content: (string | URL)[]): Pick<Draft, 'subject' | 'text' | 'html'> {
-  const paragraphs = [...content, 'Team RUHMAYA'];
-  return {
-    subject,
-    text: paragraphs.join('\n\n'),
-    html: paragraphs.map(paragraph => {
-      const text = escapeHtml(paragraph.toString());
-      return paragraph instanceof URL ? `<p><a href="${text}">${text}</a></p>` : `<p>${text}</p>`;
-    }).join('\n'),
-  };
-}
-
-function reminderHtml(message: string, details: string) {
-  const blocks = message.split('\n\n').map((block, index) => {
-    const lines = block.split('\n').map(escapeHtml);
-    const heading = index === 0 || message === sessionFlow ? lines.shift() : undefined;
-    const title = heading
-      ? `<p style="margin:0 0 10px;color:#f1cf88;font-size:${index ? 18 : 24}px"><strong>${heading}</strong></p>`
-      : '';
-    const body = lines.map(line => `<p style="margin:0 0 8px">${line}</p>`).join('');
-    return `<div style="margin-bottom:22px">${title}${body}</div>`;
-  });
-  return `<div style="max-width:600px;margin:auto;padding:24px;background:#091321;color:#edf2fa;border-top:3px solid #dfbb6f;font:16px/1.65 Arial,sans-serif">
-    ${blocks.join('')}
-  </div>
-  <div style="max-width:600px;margin:auto;padding:12px 24px;background:#f8f5ed;color:#16263b;font:16px/1.5 Arial,sans-serif;overflow-wrap:anywhere">
-    ${details}
-  </div>`;
-}
-
-function formatName(online: boolean) {
-  return online ? 'Online' : 'In-Person';
+function sessionFacts(serviceName: string, online: boolean) {
+  const format = online ? 'Online' : 'In-Person';
+  return [{ label: 'Session', value: serviceName, text: serviceName }, { label: 'Format', value: format, text: format }];
 }
 
 export function ruhmayaNotices(config: { origin: string; ownerEmail: string; address?: () => Promise<string | undefined> }) {
+  const render = (content: Omit<EmailContent, 'signOff'>) => renderEmail(config.origin, { ...content, signOff: 'Team RUHMAYA' });
+
   async function notices(notice: Notice) {
     const { kind, online } = notice;
     const when = sessionTime(Date.parse(notice.start));
@@ -87,69 +56,94 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
         notice.reminderBeforeMinutes === 60 ? 'Reminder: your RUHMAYA session starts in 1 hour' : 'Reminder: your upcoming RUHMAYA session',
       meet_ready: 'Your Google Meet link for RUHMAYA',
     };
-    const content: (string | URL)[] = [
-      notice.sessionCount > 1 ? `${notice.serviceName} (session ${notice.sessionNumber} of ${notice.sessionCount})` : notice.serviceName,
-      formatName(online),
-      when,
-    ];
+    const accents = {
+      confirmation: 'confirmed', rescheduled: 'moved', cancelled: 'will not take place', meet_ready: 'RUHMAYA',
+      reminder: notice.reminderBeforeMinutes === 1440 ? 'tomorrow' :
+        notice.reminderBeforeMinutes === 120 ? 'in 2 hours' : notice.reminderBeforeMinutes === 60 ? 'in 1 hour' : undefined,
+    };
+    const serviceName = notice.sessionCount > 1
+      ? `${notice.serviceName} (session ${notice.sessionNumber} of ${notice.sessionCount})` : notice.serviceName;
+    const content: Block[] = [...sessionFacts(serviceName, online), { label: 'Date and time', value: when, text: when }];
     if (kind === 'cancelled') {
       content.push('This session will not take place.');
     } else {
       if (kind === 'reminder' && notice.reminderBeforeMinutes === 120) content.push('Please be ready with a pen and paper.');
       if (online) {
-        if (meet) content.push('Join on Google Meet:', meet);
+        if (meet) content.push({ lead: 'Join on Google Meet:', button: 'Join on Google Meet', url: meet, showUrl: true });
         else content.push(meetToFollow);
       } else {
         const address = await config.address?.();
-        if (address) content.push(`Address: ${address}`);
+        if (address) content.push({ label: 'Address', value: address });
       }
       if (notice.onboardingFormPending && kind !== 'meet_ready') {
         const link = new URL(`/onboarding/${encodeURIComponent(notice.programme)}`, config.origin);
         link.searchParams.set('purchase', notice.bookingNumber);
-        content.push('Please fill your Client Onboarding Form before your first session:', link);
+        content.push({
+          lead: 'Please fill your Client Onboarding Form before your first session:', button: 'Open Client Onboarding Form', url: link,
+        });
       }
     }
 
-    const message = kind === 'reminder' && notice.reminderBeforeMinutes === 1440
-      ? preparationReminder(appointmentClock.format(Date.parse(notice.start)))
-      : kind === 'reminder' && notice.reminderBeforeMinutes === 120 ? sessionFlow : undefined;
-    const draft = render(subjects[kind], content);
-    if (message) {
-      draft.text = message + '\n\n' + draft.text;
-      draft.html = reminderHtml(message, draft.html!);
-    }
-    const recipients = [{ recipientKey: 'visitor', draft: { to: notice.visitorEmail, ...draft } }];
+    const flow = kind === 'reminder' && notice.reminderBeforeMinutes === 120 ? [{ copy: sessionFlow, titled: true }] : [];
+    const preparation = kind === 'reminder' && notice.reminderBeforeMinutes === 1440
+      ? [{ copy: preparationReminder(appointmentClock.format(Date.parse(notice.start))) }] : [];
+    const email = { subject: subjects[kind], heading: subjects[kind], accent: accents[kind], preview: `${serviceName}, ${when}` };
+    const recipients = [{ recipientKey: 'visitor', draft: { to: notice.visitorEmail, ...render({
+      ...email, blocks: [...preparation, ...flow, ...content],
+      // The session flow is long. In the HTML it follows the details, so the Meet button is seen without scrolling past it.
+      htmlBlocks: [...preparation, ...content, ...flow],
+    }) } }];
     if (config.ownerEmail && kind !== 'reminder') {
-      const subject = kind === 'confirmation' ? `Session confirmed – ${notice.visitorEmail}, ${when}` : draft.subject;
-      recipients.push({ recipientKey: 'owner', draft: {
-        to: config.ownerEmail, ...render(subject, [`Client: ${notice.visitorEmail}`, ...content]),
-      } });
+      recipients.push({ recipientKey: 'owner', draft: { to: config.ownerEmail, ...render({
+        ...email,
+        ...(kind === 'confirmation' && { subject: `Session confirmed – ${notice.visitorEmail}, ${when}`, heading: 'Session confirmed' }),
+        blocks: [{ label: 'Client', value: notice.visitorEmail }, ...content],
+      }) } });
     }
     return recipients;
   }
 
   function paymentNotice(notice: PaymentNotice) {
     const amount = new Intl.NumberFormat('en-IN', { style: 'currency', currency: notice.currency }).format(notice.amountMinor / 100);
-    const details = [notice.serviceName, formatName(notice.online)];
+    const details = sessionFacts(notice.serviceName, notice.online);
     switch (notice.kind) {
-      case 'receipt_received':
-        return render("We've received your payment receipt", [
-          ...details, `First session: ${sessionTime(notice.firstSessionStart)}`, `Amount: ${amount}`, `Reference: ${notice.reference}`,
-          'Your payment is under review. Your session will be confirmed in the next 1–2 hours.',
-          ...(inWorkingHours(notice.uploadedAt) ? [] : ['Our working hours are Monday to Friday, 12 pm to 5 pm.']),
-        ]);
-      case 'receipt_to_verify':
-        return render(`New session booking – ${sessionTime(notice.firstSessionStart)}`, [
-          'You have a new session booking. Please verify the payment to confirm it.',
-          `Client: ${notice.visitorEmail}`, ...details, `First session: ${sessionTime(notice.firstSessionStart)}`, `Amount: ${amount}`, `Reference: ${notice.reference}`,
-          'View this booking in the Owner Area:', new URL(`/owner/bookings/${encodeURIComponent(notice.bookingNumber)}`, config.origin),
-        ]);
+      case 'receipt_received': {
+        const review = 'Your payment is under review. Your session will be confirmed in the next 1–2 hours.';
+        return render({
+          subject: "We've received your payment receipt", heading: "We've received your payment receipt", accent: 'payment receipt',
+          preview: review,
+          blocks: [
+            ...details, { label: 'First session', value: sessionTime(notice.firstSessionStart) }, { label: 'Amount', value: amount },
+            { label: 'Reference', value: notice.reference }, review,
+            ...(inWorkingHours(notice.uploadedAt) ? [] : ['Our working hours are Monday to Friday, 12 pm to 5 pm.']),
+          ],
+        });
+      }
+      case 'receipt_to_verify': {
+        const when = sessionTime(notice.firstSessionStart);
+        return render({
+          subject: `New session booking – ${when}`, heading: 'New session booking', accent: 'booking',
+          preview: `${notice.visitorEmail}, ${notice.serviceName}, ${when}`,
+          blocks: [
+            'You have a new session booking. Please verify the payment to confirm it.',
+            { label: 'Client', value: notice.visitorEmail }, ...details, { label: 'First session', value: when },
+            { label: 'Amount', value: amount }, { label: 'Reference', value: notice.reference },
+            { lead: 'View this booking in the Owner Area:', button: 'View this booking in the Owner Area',
+              url: new URL(`/owner/bookings/${encodeURIComponent(notice.bookingNumber)}`, config.origin) },
+          ],
+        });
+      }
       case 'payment_rejected':
-        return render('Action needed for your RUHMAYA booking', [
-          `Reason: ${notice.reason}`, 'Please upload your receipt again:',
-          new URL(`/booking/pay/${encodeURIComponent(notice.bookingNumber)}`, config.origin),
-          `Your slot is held until ${clock.format(notice.heldUntil)}.`,
-        ]);
+        return render({
+          subject: 'Action needed for your RUHMAYA booking', heading: 'Action needed for your RUHMAYA booking', accent: 'booking',
+          preview: `Reason: ${notice.reason}`,
+          blocks: [
+            { label: 'Reason', value: notice.reason },
+            { lead: 'Please upload your receipt again:', button: 'Upload your receipt again',
+              url: new URL(`/booking/pay/${encodeURIComponent(notice.bookingNumber)}`, config.origin) },
+            `Your slot is held until ${sessionTime(notice.heldUntil)}.`,
+          ],
+        });
     }
   }
 
