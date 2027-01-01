@@ -7,7 +7,7 @@ import type { HistorySources } from '../ruhmaya/history.js';
 import { Problem } from '../ruhmaya/http.js';
 import type { DeliveryState, SubmissionEmail } from '../ruhmaya/submissions.js';
 import { BookingError } from './contracts.js';
-import type { Access, BookingDependencies, Calendar, Draft } from './contracts.js';
+import type { Access, BookingDependencies, Calendar, Draft, Schedule } from './contracts.js';
 import { createBooking, createBookingRouters, createMongoBookingStore, startBookingWorkers } from './index.js';
 import { ruhmayaNotices } from './ruhmaya-notices.js';
 import type { BookingStore } from './store.js';
@@ -26,6 +26,8 @@ export type RuhmayaBookingOptions = Omit<BookingDependencies<Caller>, 'access' |
   /** Render approved intake/enquiry copy. Submissions owns and verifies the recipient. */
   submissionNotice?(notice: SubmissionNotice): Pick<Draft, 'subject' | 'text'>;
   store?: BookingStore;
+  /** Business hours for a database that has none yet. Hours the owner has saved are never replaced. */
+  initialSchedule?: Schedule;
   worker?: false | Parameters<typeof startBookingWorkers<Caller>>[1];
 };
 
@@ -158,6 +160,12 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
   }
   const store = options.store ?? (host.db && await createMongoBookingStore(host.db));
   if (!store) throw new Error('Booking requires the shared MongoDB database');
+  const { initialSchedule } = options;
+  if (initialSchedule) {
+    await store.transaction(async data => {
+      if (!await data.get('schedule', 'business')) await data.put('schedule', { ...initialSchedule, _id: 'business', revision: 1 });
+    });
+  }
   let nudge = () => {};
   const paymentSettings = host.businessSettings ?? options.paymentSettings;
   const defaults = ruhmayaNotices({

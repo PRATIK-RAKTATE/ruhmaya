@@ -104,6 +104,9 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
   visitor.post('/purchases/:purchaseId/checkout', async (req, res) => {
     res.json(await payments.checkout(await principal(req), id.parse(req.params.purchaseId), checkout.parse(req.body)));
   });
+  visitor.get('/purchases', async (req, res) => {
+    res.json(await booking.ownPurchases(await principal(req)));
+  });
   visitor.get('/purchases/:purchaseId', async (req, res) => {
     res.json(await booking.result(await principal(req), id.parse(req.params.purchaseId)));
   });

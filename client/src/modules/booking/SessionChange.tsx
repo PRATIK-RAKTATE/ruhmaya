@@ -8,7 +8,7 @@ import { addDays, dateKey, encoded, errorMessage, useCommand, useIntentKey } fro
 import { Banner, TimeRange } from './ui.js';
 
 export function SessionChange({ session, sessionCount, api, request, onChanged, disabled }: {
-  session: Pick<Appointment, 'sessionId' | 'status' | 'start' | 'end' | 'zone'>;
+  session: Pick<Appointment, 'sessionId' | 'status' | 'start' | 'end' | 'zone' | 'changes'>;
   sessionCount: number; api: `/api/${string}`; request: ApiRequest;
   onChanged: () => void; disabled?: boolean;
 }) {
@@ -19,7 +19,8 @@ export function SessionChange({ session, sessionCount, api, request, onChanged, 
   const command = useCommand();
   const operationKey = useIntentKey();
   const active = session.status === 'confirmed';
-  if (session.status === 'cancelled' || session.status === 'expired') return null;
+  const { changes } = session;
+  if (session.status === 'cancelled' || session.status === 'expired' || (!changes.cancel && !changes.reschedule)) return null;
   const sessionPath = `${api}/sessions/${encoded(session.sessionId)}` as const;
   const currentDay = dateKey(session.start, session.zone);
   const today = dateKey(Date.now(), session.zone);
@@ -50,8 +51,8 @@ export function SessionChange({ session, sessionCount, api, request, onChanged, 
 
   return <>
     <div className="booking-actions">
-      {active && <Action tone="secondary" disabled={disabled || command.busy} aria-expanded={action === 'reschedule'} onClick={() => { setError(undefined); setAction('reschedule'); }}>Reschedule</Action>}
-      <Action tone="secondary" disabled={disabled || command.busy} aria-expanded={action === 'cancel'} onClick={() => { setError(undefined); setAction('cancel'); }}>Cancel appointment</Action>
+      {active && changes.reschedule && <Action tone="secondary" disabled={disabled || command.busy} aria-expanded={action === 'reschedule'} onClick={() => { setError(undefined); setAction('reschedule'); }}>Reschedule</Action>}
+      {changes.cancel && <Action tone="secondary" disabled={disabled || command.busy} aria-expanded={action === 'cancel'} onClick={() => { setError(undefined); setAction('cancel'); }}>Cancel appointment</Action>}
     </div>
     {action && <form className="booking-confirm booking-stack" onSubmit={event => { event.preventDefault(); submit(); }}>
       <h3>{action === 'cancel' ? 'Confirm cancellation' : 'Confirm reschedule'}</h3>

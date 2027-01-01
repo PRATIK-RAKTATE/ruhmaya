@@ -1,18 +1,22 @@
 // Local preview only. Use the application clock and the same booking engine as production.
 import { memoryStore } from '../test/fixtures/booking.ts';
-import { bookingPolicy, businessSchedule } from '../test/fixtures/ruhmaya-deployment.mjs';
-import { clientAccounts } from './client-accounts.mjs';
+import { clientAccounts } from '../src/ruhmaya/client-accounts.ts';
+import { bookingPolicy, businessSchedule } from '../src/ruhmaya/production.ts';
 
 export async function configureRuhmaya(env) {
   if (env.BRAINER_MODE !== 'memory') throw new Error('Local booking requires memory mode');
   const store = memoryStore();
-  await store.put('schedule', { _id: 'business', revision: 1, ...businessSchedule });
-  const { clientEmail, ...accounts } = clientAccounts();
+  const { clientEmail, ...accounts } = clientAccounts({
+    secure: false,
+    // No email is sent locally: read the verification code here.
+    async send(draft) { console.log(`Email to ${draft.to}: ${draft.text}`); }
+  });
   return {
     ...accounts,
     booking: {
       clientEmail,
       store,
+      initialSchedule: businessSchedule,
       demoManualPayment: true,
       policy: bookingPolicy,
       calendar: {
