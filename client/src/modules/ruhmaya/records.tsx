@@ -5,6 +5,7 @@ import type { PageProps } from './routes.js';
 import { paths } from './routes.js';
 import { Action, ActionLink, Facts, Notice, Page, Panel, RequestError, dateTime, formatIntakeAnswer, formatStatus, useFormAction, useResource } from './ui.js';
 import type { IntakeAnswer } from './ui.js';
+import './records.css';
 
 type Kind = 'intakes' | 'enquiries';
 type Delivery = { state: 'pending' | 'accepted' | 'delivered' | 'failed' | 'unconfigured'; code?: string };
@@ -28,7 +29,7 @@ const recordPath = (record: Submission) => record.kind === 'intake' ? paths.owne
 
 function DeliveryStatus({ delivery }: { delivery: Delivery }) {
   return <><span className="rm-status" data-state={delivery.state}>{formatStatus(delivery.state)}</span>
-    {delivery.code && <span className="rm-delivery-code">{delivery.code}</span>}</>;
+    {delivery.code && <span className="rm-delivery-code">{delivery.code === 'EMAIL_UNCONFIGURED' ? 'Email is not set up' : delivery.code}</span>}</>;
 }
 
 function SubmissionList({ kind, search }: PageProps & { kind: Kind }) {
@@ -37,14 +38,15 @@ function SubmissionList({ kind, search }: PageProps & { kind: Kind }) {
   const endpoint = withCursor('/api' + listPath(kind), before);
   const result = useResource(signal => api<SubmissionPage>(endpoint, { signal }), endpoint, revision);
   return <Page title={title(kind)} intro={'Review submitted ' + kind + ' and their notification status.'}>
-    <div className="rm-panel rm-stack">
+    <div className="rm-panel rm-stack rm-rec-page">
       {result.loading ? <Notice>Loading {kind}…</Notice>
         : result.error ? <><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></>
-          : !result.data?.items.length ? <Notice>No {kind} on this page.</Notice>
-            : <ul className="rm-record-list">{result.data.items.map(record => <li key={record._id}>
-              <div><Link href={withCursor(recordPath(record), before)}>{recordName(record)}</Link><p>{record.kind === 'enquiry' ? record.areaOfInterest : record.formVersion}</p></div>
-              <time dateTime={new Date(record.createdAt).toISOString()}>{dateTime(record.createdAt)}</time>
-              <div><DeliveryStatus delivery={record.delivery}/></div>
+          : !result.data?.items.length ? <div className="rm-rec-empty"><Notice>No {kind} on this page.</Notice>
+            <p>{before ? 'There is nothing older to show. Go back to the newest records.' : 'New submissions from the website will appear here.'}</p></div>
+            : <ul className="rm-record-list rm-rec-list">{result.data.items.map(record => <li key={record._id}>
+              <div className="rm-rec-who"><Link href={withCursor(recordPath(record), before)}>{recordName(record)}</Link><p>{record.kind === 'enquiry' ? record.areaOfInterest : record.formVersion}</p></div>
+              <div><span className="rm-rec-label">Received</span><time dateTime={new Date(record.createdAt).toISOString()}>{dateTime(record.createdAt)}</time></div>
+              <div><span className="rm-rec-label">Email notification</span><DeliveryStatus delivery={record.delivery}/></div>
             </li>)}</ul>}
       {(before || result.data?.nextCursor) && <nav className="rm-actions" aria-label="Submission pages">
         {before && <ActionLink href={listPath(kind)} tone="secondary">Newest records</ActionLink>}
@@ -67,7 +69,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
   const record = result.data;
 
   return <Page title={record ? recordName(record) : kind === 'intakes' ? 'Onboarding form' : 'Enquiry record'} back={{ href: back, label: title(kind) }}>
-    <div className="rm-stack">
+    <div className="rm-stack rm-rec-page">
       {result.loading ? <Notice>Loading record…</Notice> : result.error ? <div className="rm-stack">
         <RequestError error={result.error}/><div className="rm-actions"><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></div>
       </div> : record && <>
@@ -84,10 +86,10 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
           ]}/>
           {record.kind === 'intake' && <div className="rm-actions"><ActionLink href={paths.staffHistory(record.clientId)} tone="secondary">Open client history</ActionLink></div>}
         </Panel>
-        {record.kind === 'intake' && <Panel title="Intake answers">
+        {record.kind === 'intake' && <div className="rm-rec-answers"><Panel title="Intake answers">
           {Object.keys(record.answers).length ? <Facts items={Object.entries(record.answers).map(([key, value]) =>
-            [key, formatIntakeAnswer(value)])}/> : <p>No answers were supplied.</p>}
-        </Panel>}
+            [formatStatus(key), formatIntakeAnswer(value)])}/> : <p>No answers were supplied.</p>}
+        </Panel></div>}
         <Panel title="Email notification">
           <Facts items={[[ 'Delivery state', <DeliveryStatus delivery={record.delivery}/> ]]}/>
           {updated && <Notice>Delivery state refreshed.</Notice>}
@@ -104,7 +106,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
             <Action tone="secondary" disabled={action.pending} onClick={() => refresh(value => value + 1)}>Refresh status</Action>
           </div>
         </Panel>
-        {record.canDelete && <Panel title="Delete submission">
+        {record.canDelete && <div className="rm-rec-danger"><Panel title="Delete submission">
           {confirm && <><p>Delete {recordName(record)} with reference {record._id}? This permanently removes the submission.</p>
             <RequestError error={action.error}/></>}
           <div className="rm-actions">
@@ -116,7 +118,7 @@ function SubmissionDetail({ kind, params, search }: PageProps & { kind: Kind }) 
               <Action tone="secondary" disabled={action.pending} onClick={() => { setConfirm(false); action.setError(undefined); }}>Keep submission</Action>
             </> : <Action tone="danger" disabled={action.pending} onClick={() => { setConfirm(true); action.setError(undefined); }}>Delete submission</Action>}
           </div>
-        </Panel>}
+        </Panel></div>}
       </>}
     </div>
   </Page>;

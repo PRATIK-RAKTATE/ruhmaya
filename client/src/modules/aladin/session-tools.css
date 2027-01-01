@@ -136,18 +136,12 @@
 .st-shared { display: block; }
 
 .st-reflection {
-  --st-page: #111f30;
-  --st-paper: #090f19;
-  --st-ink: #f8f4eb;
-  --st-muted: #bcc8d8;
-  --st-line: #394354;
-  --st-control: #606e83;
-  --st-focus: #efcb7c;
-  color-scheme: dark;
-  min-height: 72svh;
+  --st-page: #f2f5f8;
+  --st-paper: #fff;
   display: grid;
   align-items: center;
-  background: linear-gradient(#03071055, #030710aa), url('../ruhmaya/assets/neural-space.webp') center / 100% auto no-repeat, #030710;
+  min-height: 72svh;
+  background: var(--st-page);
   padding: clamp(1rem, 4vw, 3.25rem);
 }
 .st-reflection-inner { width: min(100%, 46rem); min-width: 0; margin-inline: auto; }
@@ -186,31 +180,32 @@
   background: var(--st-paper);
   animation: st-enter .22s ease-out;
 }
+/* Opening screen: the words sit inside the ring from the RUHMAYA logo. */
 .st-reflection-card[data-guided="false"] {
-  text-align: center;
+  position: relative;
+  align-content: center;
   justify-items: center;
-  background: radial-gradient(ellipse, #040811f5 35%, transparent 75%);
-  border: 0;
+  width: min(100%, 40rem);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 5vw, 4.5rem);
+  text-align: center;
+  background: none;
+  border: 1.5px solid var(--rm-gold-deep);
+  border-radius: 50%;
 }
-.st-reflection-card[data-guided="false"]::before {
-  content: '';
-  width: 100%;
-  height: clamp(120px, 17vh, 180px);
-  background: url('../ruhmaya/assets/meditating-figure.webp') center / contain no-repeat;
-}
-.st-reflection-card[data-guided="false"] p:last-of-type { color: var(--st-focus); }
-.st-reflection .st-reflection-card h1 { font-family: var(--rm-font); font-weight: 300; font-size: clamp(1.75rem, 4.6vw, 3.1rem); line-height: 1.16; text-wrap: balance; }
-.st-reflection .st-reflection-card > p { margin: 0; color: #d6dfea; }
-.st-reflection button { border-radius: 5px; }
-.st-reflection button.st-primary { background: var(--st-focus); border-color: var(--st-focus); color: #10131a; }
-.st-reflection button.st-primary:hover { background: #ffe2a3; }
-.st-reflection textarea { padding: 12px; background: #040910; resize: vertical; }
+.st-reflection-card[data-guided="false"] p:last-of-type { color: var(--rm-gold-text); font-weight: 600; }
+.st-reflection .st-reflection-card h1 { font: 500 clamp(1.9rem, 4.4vw, 3rem)/1.16 var(--rm-font); letter-spacing: -.01em; color: var(--rm-navy); text-wrap: balance; }
+.st-reflection .st-reflection-card > p { margin: 0; }
+.st-reflection button { border-radius: .5rem; }
+.st-reflection button.st-primary { background: var(--rm-navy); border-color: var(--rm-navy); color: #fff; }
+.st-reflection button.st-primary:hover { background: var(--rm-navy-hover); }
+.st-reflection textarea { padding: 12px; resize: vertical; }
 .st-reflection .st-actions { justify-content: space-between; }
 .st-reflection .st-actions .st-primary { margin-left: auto; }
 .st-reflection h1:focus:not(:focus-visible) { outline: none; }
 @media (max-width: 760px) {
-  .st-reflection { background-position: center 30px; }
-  .st-reflection-card[data-guided="false"] { padding-inline: 4px; }
+  .st-reflection-card[data-guided="false"] { aspect-ratio: auto; border: 0; border-radius: 0; padding-inline: 4px; }
 }
 .st-reflection-card > button, .st-reflection-card > .st-actions { margin-top: .45rem; }
 @keyframes st-enter {

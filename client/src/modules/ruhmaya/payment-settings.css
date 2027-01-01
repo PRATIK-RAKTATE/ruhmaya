@@ -1,0 +1,29 @@
+.rm-pay-setup { display: grid; gap: .9rem; min-width: 0; padding: clamp(1rem, 3vw, 1.5rem); background: var(--rm-surface); border: 1px solid var(--rm-line); border-radius: var(--rm-radius); }
+.rm-pay-setup-title { margin: 0; color: var(--rm-navy); font-weight: 600; }
+.rm-pay-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.rm-pay-item { display: flex; align-items: center; gap: .7rem; min-width: 0; padding: .75rem .85rem; background: var(--rm-gold-tint); border: 1px solid var(--rm-gold); border-radius: .75rem; }
+.rm-pay-item--saved { background: var(--rm-card-tint); border-color: var(--rm-line); }
+.rm-pay-mark { display: grid; flex: none; place-items: center; width: 1.6rem; height: 1.6rem; color: var(--rm-accent); background: var(--rm-surface); border: 1.5px dashed currentColor; border-radius: 50%; font: 700 .85rem/1 var(--rm-font-ui); }
+.rm-pay-item--saved .rm-pay-mark { color: #fff; background: var(--rm-success); border: 0; }
+.rm-pay-item-text { display: grid; min-width: 0; color: var(--rm-ink); font-size: .92rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.rm-pay-state { color: var(--rm-accent); font-size: .84rem; }
+.rm-pay-item--saved .rm-pay-state { color: var(--rm-success); }
+
+.rm-pay-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 1rem; min-width: 0; }
+.rm-pay-columns > * { min-width: 0; }
+.rm-pay-columns input, .rm-pay-columns textarea { min-width: 0; max-width: 100%; }
+
+.rm-pay-qr { display: grid; justify-items: center; gap: .75rem; margin: 0; padding: 1.25rem 1rem; background: var(--rm-card-tint); border: 1px solid var(--rm-line); border-radius: .75rem; text-align: center; }
+.rm-pay-qr .rm-payment-qr { box-sizing: border-box; width: 220px; max-width: 100%; height: auto; aspect-ratio: 1; padding: .75rem; border-radius: .75rem; }
+.rm-pay-qr figcaption { color: var(--rm-muted); font-size: .88rem; line-height: 1.5; }
+.rm-pay-qr--empty { align-content: center; min-height: 11rem; border: 2px dashed var(--rm-control); }
+.rm-pay-qr--empty p { margin: 0; max-width: 17rem; color: var(--rm-muted); font-size: .9rem; line-height: 1.5; }
+.rm-pay-qr--empty .rm-pay-qr-title { color: var(--rm-navy); font-size: 1rem; font-weight: 600; }
+
+@media (max-width: 60rem) {
+  .rm-pay-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rm-pay-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 30rem) {
+  .rm-pay-list { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+}

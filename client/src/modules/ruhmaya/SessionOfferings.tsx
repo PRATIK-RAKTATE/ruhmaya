@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { Link, useNavigation } from './navigation.js';
 import { paths } from './routes.js';
 import { offerings } from './content/index.js';
-import logo from './assets/ruhmaya-logo-light.png';
+import { Chevron } from './icons.js';
+import logo from './assets/ruhmaya-logo.png';
 import './home.css';
 
 const { clarity, selfDiscovery, progress } = offerings;
@@ -10,12 +11,9 @@ const { clarity, selfDiscovery, progress } = offerings;
 type Row = { readonly label: string; readonly price: string; readonly offerId: string };
 
 function Offer({ prefix, name, children }: { prefix: string; name: string; children: ReactNode }) {
-  return <article className="rm-tile">
-    <div className="rm-tile-art" aria-hidden="true"/>
-    <div className="rm-tile-body">
-      <h3><span>{prefix}</span><em>{name}</em></h3>
-      {children}
-    </div>
+  return <article className="rm-offer">
+    <h3><span>{prefix}</span><em>{name}</em></h3>
+    {children}
   </article>;
 }
 
@@ -25,7 +23,7 @@ function PriceRows({ rows }: { rows: readonly Row[] }) {
     {rows.map(row => <li key={row.offerId}>
       {navigation.available(paths.book(row.offerId))
         ? <Link href={paths.book(row.offerId)} aria-label={`${row.label}, ${row.price}`}>
-          <span>{row.label}</span><strong>{row.price}</strong>
+          <span>{row.label}</span><strong>{row.price}</strong><Chevron/>
         </Link>
         : <span className="rm-offer-row"><span>{row.label}</span><strong>{row.price}</strong></span>}
     </li>)}
@@ -34,11 +32,12 @@ function PriceRows({ rows }: { rows: readonly Row[] }) {
 
 export function SessionOfferings() {
   const navigation = useNavigation();
-  return <section className="rm-section rm-home-section rm-sessions" id="sessions" aria-labelledby="sessions-title">
-    <div className="rm-wrap" data-reveal>
+  return <section className="rm-section rm-section--light rm-sessions" id="sessions" aria-labelledby="sessions-title">
+    <div className="rm-wrap">
       <img loading="lazy" className="rm-sessions-logo" src={logo} width={640} height={211} alt="RUHMAYA – Come Back to Yourself."/>
+      <span className="rm-rule" aria-hidden="true"/>
       <h2 id="sessions-title" className="rm-visually-hidden" tabIndex={-1}>Sessions</h2>
-      <div className="rm-tiles">
+      <div className="rm-offers">
         <Offer prefix={clarity.headingPrefix} name={clarity.name}>
           <ul className="rm-offer-points">
             {clarity.bullets.map(text => <li key={text}>{text}</li>)}

@@ -5,6 +5,7 @@ import { api } from '../modules/ruhmaya/api.js';
 import { ClientHistoryPage, StaffHistoryPage } from '../modules/ruhmaya/history.js';
 import { AboutPage, ContactPage, FaqPage, HowWeWorkPage, OurStoryPage, PrivacyPage, TermsPage, WhyRuhmayaPage, journeyHref } from '../modules/ruhmaya/brand.js';
 import { HomePage } from '../modules/ruhmaya/HomePage.js';
+import logo from '../modules/ruhmaya/assets/ruhmaya-logo.png';
 import logoLight from '../modules/ruhmaya/assets/ruhmaya-logo-light.png';
 import { IntakeReceiptProvider } from '../modules/ruhmaya/intake-receipts.js';
 import { Link, NavigationContext, localURL, useNavigation } from '../modules/ruhmaya/navigation.js';
@@ -156,16 +157,16 @@ function ContactBar() {
   return <div className="rm-contact-bar">
     <div className="rm-contact-bar-inner">
       <ul className="rm-contact-items" role="list">
-        <li>{icon('M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z')}Monday to Friday, 12 pm to 5 pm</li>
-        <li><a href="https://wa.me/919185140062" target="_blank" rel="noopener">{icon('M7 3h10v18H7zM11 18h2')}9185140062</a></li>
+        <li><a href="https://wa.me/919185140062" target="_blank" rel="noopener" aria-label="WhatsApp: 9185140062">{icon('M7 3h10v18H7zM11 18h2')}9185140062</a></li>
         <li><a href="mailto:ruhmaya.life@gmail.com">{icon('M3 6h18v12H3zM3 6l9 7 9-7')}ruhmaya.life@gmail.com</a></li>
       </ul>
       <p className="rm-topbar">✦ A JOURNEY BACK TO YOURSELF ✦</p>
-      <div className="rm-contact-links">
-        {navigation.available(paths.clientBookings) && <Link href={paths.clientBookings}>My bookings</Link>}
-        <a className="rm-social" href="https://instagram.com/ruhmaya.life" target="_blank" rel="noopener" aria-label="Instagram: Ruhmaya.life">
-          {icon('M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17.5 6.5h.01')}</a>
-      </div>
+      <ul className="rm-contact-items" role="list">
+        {navigation.available(paths.clientBookings) && <li><Link href={paths.clientBookings}>My bookings</Link></li>}
+        <li>{icon('M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z')}Monday to Friday, 12 pm to 5 pm</li>
+        <li><a href="https://instagram.com/ruhmaya.life" target="_blank" rel="noopener" aria-label="Instagram: Ruhmaya.life">
+          {icon('M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM17.5 6.5h.01')}</a></li>
+      </ul>
     </div>
   </div>;
 }
@@ -200,9 +201,9 @@ function Header({ access }: { access: Audience }) {
     }}>
       <div className="rm-header-inner">
         <BrandLink className="rm-brand" href={paths.home} aria-label="RUHMAYA home" aria-current={current(paths.home) ? 'page' : undefined}>
-          {workspace ? <>RUHMAYA<span aria-hidden="true"/></> : <img src={logoLight} width={640} height={211} alt=""/>}</BrandLink>
+          {workspace ? <>RUHMAYA<span aria-hidden="true"/></> : <img src={logo} width={640} height={211} alt=""/>}</BrandLink>
         <Action ref={menu} tone="secondary" className="rm-menu" aria-controls="rm-nav" aria-expanded={open}
-          onClick={() => setOpen(value => !value)}>{open ? 'Close' : 'Menu'}</Action>
+          onClick={() => setOpen(value => !value)}>{icon(open ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18')}{open ? 'Close' : 'Menu'}</Action>
         <nav className="rm-nav" id="rm-nav" data-open={open} aria-label={workspace ? 'Staff navigation' : 'Main navigation'}>
           <div className="rm-nav-links">{options.filter(item => navigation.available(item.href)).map(({ href, label }) =>
             <Link key={href} href={href} aria-current={current(href) ? 'page' : undefined}>{label}</Link>)}</div>
@@ -220,7 +221,7 @@ function Header({ access }: { access: Audience }) {
               })}>Sign out</Action> : exit.pending ? <span role="status">Signing out…</span>
               : <>
                 {navigation.available(paths.clientBookings) && <Link className="rm-header-bookings" href={paths.clientBookings}>My bookings</Link>}
-                <Link className="rm-btn rm-header-cta" href={journeyHref(navigation)}>Begin your journey</Link>
+                <Link className="rm-btn rm-btn--solid rm-header-cta" href={journeyHref(navigation)}>Begin your journey</Link>
               </>}
           </div>
         </nav>

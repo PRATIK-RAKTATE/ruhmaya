@@ -446,7 +446,7 @@ export function ServiceCatalogue() {
     sessionPrices.get(service.id) === service.amountMinor && service.durationMinutes === 45 &&
     service.schedulingEligible && navigation.available(paths.book(service.id)));
   if (standard) {
-    return <div className="rm-home">
+    return <div className="rm-brand-page">
       <SessionOfferings/>
     </div>;
   }

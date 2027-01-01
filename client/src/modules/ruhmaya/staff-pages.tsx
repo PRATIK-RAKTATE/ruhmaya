@@ -1,12 +1,13 @@
 import { GoogleAccountLink } from './GoogleAccountLink.js';
 import { useEffect, useId, useState } from 'react';
 import { api, ApiError } from './api.js';
-import { localURL, useNavigation } from './navigation.js';
+import { Link, localURL, useNavigation } from './navigation.js';
 import type { Service } from './public-pages.js';
 import { paths } from './routes.js';
 import type { PageProps } from './routes.js';
 import { useSessions } from './session.js';
 import { Action, ActionLink, Field, Notice, Page, Panel, RequestError, formatStatus, issue, useFormAction, useResource } from './ui.js';
+import './payment-settings.css';
 
 export const clientIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -50,27 +51,41 @@ export function SignInPage({ search }: PageProps) {
   </div>;
 }
 
+const ownerTools: { title: string; tools: { href: string; label: string; hint: string; optional?: boolean }[] }[] = [
+  { title: 'Day to day', tools: [
+    { href: paths.ownerBookings, label: 'Bookings', hint: 'See appointments and review payment receipts.', optional: true },
+    { href: paths.ownerIntakes, label: 'Onboarding Forms', hint: 'Read what clients have told you before a session.' },
+    { href: paths.ownerEnquiries, label: 'Enquiries', hint: 'Read messages from the website.' }
+  ] },
+  { title: 'Set up', tools: [
+    { href: paths.ownerSchedule, label: 'Schedule', hint: 'Set your working hours and booking window.', optional: true },
+    { href: paths.ownerServices, label: 'Services', hint: 'Edit session descriptions and prices.' },
+    { href: paths.ownerPaymentSettings, label: 'Payment settings', hint: 'Update UPI details, QR code and address.' },
+    { href: paths.brainer, label: 'Brainer console', hint: 'Manage the AI assistant.' }
+  ] }
+];
+
 export function StaffPage() {
   const { staff } = useSessions();
   const navigation = useNavigation();
   const [error, setError] = useState<string>();
   if (staff.status !== 'ready') return null;
-  return <Page title="Staff workspace">
+  return <Page title="Staff workspace" intro="Choose what you want to work on.">
     <div className="rm-stack">
       {staff.account.role === 'instructor' && <GoogleAccountLink audience="owner"/>}
-      {staff.account.role === 'owner' && <Panel title="Manage RUHMAYA"><div className="rm-actions">
-        <ActionLink href={paths.ownerServices} tone="secondary">Services</ActionLink>
-        <ActionLink href={paths.ownerIntakes} tone="secondary">Intakes</ActionLink>
-        <ActionLink href={paths.ownerEnquiries} tone="secondary">Enquiries</ActionLink>
-        {navigation.available(paths.ownerBookings) && <ActionLink href={paths.ownerBookings} tone="secondary">Bookings</ActionLink>}
-        {navigation.available(paths.ownerSchedule) && <ActionLink href={paths.ownerSchedule} tone="secondary">Schedule</ActionLink>}
-        <ActionLink href={paths.ownerPaymentSettings} tone="secondary">Payment settings</ActionLink>
-        <ActionLink href={paths.brainer} tone="secondary">Brainer console</ActionLink>
-      </div></Panel>}
+      {staff.account.role === 'owner' && ownerTools.map(group => <section key={group.title} className="rm-tool-group">
+        <h2>{group.title}</h2>
+        <ul className="rm-tools">
+          {group.tools.filter(tool => !tool.optional || navigation.available(tool.href)).map(tool => <li key={tool.href}>
+            <Link href={tool.href} className="rm-tool"><strong>{tool.label}</strong><span>{tool.hint}</span></Link>
+          </li>)}
+        </ul>
+      </section>)}
       {staff.account.role === 'instructor' && navigation.available(paths.ownerBookings) && <Panel title="Appointments">
         <ActionLink href={paths.ownerBookings}>View bookings</ActionLink>
       </Panel>}
       <Panel title="Open client history">
+        <p className="rm-lookup-intro">See a client’s past sessions and records. {navigation.available(paths.ownerBookings) && <>Don’t have the reference? Open one of their <Link href={paths.ownerBookings}>bookings</Link> and choose “Client history”.</>}</p>
         <form className="rm-form" onSubmit={event => {
           event.preventDefault();
           const value = String(new FormData(event.currentTarget).get('clientId')).trim();
@@ -82,9 +97,11 @@ export function StaffPage() {
           navigation.navigate(paths.staffHistory(value.toLowerCase()));
         }}>
           <Field label="Client reference" error={error}>
-            {props => <input {...props} name="clientId" required maxLength={36} autoComplete="off" spellCheck={false}/>}
+            {props => <div className="rm-lookup-row">
+              <input {...props} name="clientId" required maxLength={36} autoComplete="off" spellCheck={false} placeholder="Paste the client reference"/>
+              <Action type="submit">Open history</Action>
+            </div>}
           </Field>
-          <div className="rm-actions"><Action type="submit">Open history</Action></div>
         </form>
       </Panel>
     </div>
@@ -109,6 +126,11 @@ function OfferEditor({ initial, hidden }: { initial: Service; hidden: boolean })
   const changed = wording !== service.description || amountMinor !== service.amountMinor;
   const termLabels: Record<string, string> = { sessionDuration: 'session duration', sessionCount: 'session count', intakeRequirement: 'onboarding form requirement', priceBasis: 'price basis' };
 
+  const facts = [
+    service.durationMinutes && service.durationMinutes + ' min',
+    service.sessionCount && service.sessionCount + (service.sessionCount === 1 ? ' session' : ' sessions')
+  ].filter(Boolean);
+
   return <form className="rm-form" hidden={hidden} noValidate onSubmit={event => {
     if (!changed) { event.preventDefault(); return; }
     setSaved(false);
@@ -126,6 +148,7 @@ function OfferEditor({ initial, hidden }: { initial: Service; hidden: boolean })
       setSaved(true);
     }, { event });
   }}>
+    {facts.length > 0 && <p className="rm-svc-edit-facts">{facts.join(' · ')}</p>}
     {savedNotice && <Notice tone="success">Service updated.</Notice>}
     <RequestError error={action.error}/>
     {service.pendingTerms.length > 0 && <p className="rm-muted">Pending terms · {service.pendingTerms.map(term => termLabels[term] ?? formatStatus(term)).join(', ')}</p>}
@@ -134,10 +157,11 @@ function OfferEditor({ initial, hidden }: { initial: Service; hidden: boolean })
         onChange={event => { setDescription(event.target.value); setSaved(false); }}/>}
     </Field>
     <Field label="Price (INR)" error={issue(action.error, 'amountMinor')}>
-      {props => <input {...props} inputMode="decimal" disabled={action.pending} value={price}
-        onChange={event => { setPrice(event.target.value); setSaved(false); }}/>}
+      {props => <span className="rm-svc-edit-price"><span aria-hidden="true">₹</span><input {...props} inputMode="decimal" disabled={action.pending} value={price}
+        onChange={event => { setPrice(event.target.value); setSaved(false); }}/></span>}
     </Field>
-    <div className="rm-actions"><Action type="submit" disabled={action.pending || !changed}>{action.pending ? 'Saving…' : 'Save ' + formatLabels[service.format]}</Action></div>
+    <div className="rm-actions"><Action type="submit" disabled={action.pending || !changed}>{action.pending ? 'Saving…' : 'Save ' + formatLabels[service.format]}</Action>
+      {changed && <span className="rm-svc-edit-unsaved">Unsaved changes</span>}</div>
   </form>;
 }
 
@@ -167,8 +191,8 @@ export function OwnerServicesPage() {
     <div className="rm-stack">
       {result.loading ? <Notice>Loading services…</Notice>
         : result.error ? <><RequestError error={result.error}/><Action tone="secondary" onClick={() => refresh(value => value + 1)}>Try again</Action></>
-          : result.data?.length ? [...new Set(result.data.map(service => service.programme))].map(programme =>
-            <ServiceEditor key={programme} offers={result.data!.filter(service => service.programme === programme)}/>)
+          : result.data?.length ? <div className="rm-svc-edit-grid">{[...new Set(result.data.map(service => service.programme))].map(programme =>
+            <ServiceEditor key={programme} offers={result.data!.filter(service => service.programme === programme)}/>)}</div>
             : <Notice>There are no services to edit.</Notice>}
     </div>
   </Page>;
@@ -199,10 +223,24 @@ function PaymentSettingsEditor({ initial }: { initial: PaymentSettings }) {
     setSaved(notice);
   };
   const ready = settings.upiId && settings.payeeName && settings.qrFileId;
+  const checklist = [
+    { label: 'UPI ID', done: Boolean(settings.upiId) },
+    { label: 'Payee name', done: Boolean(settings.payeeName) },
+    { label: 'QR image', done: Boolean(settings.qrFileId) },
+    { label: 'In-person address', done: Boolean(settings.inPersonAddress) },
+  ];
   return <div className="rm-stack">
     {saved && <Notice tone="success">{saved}</Notice>}
+    <section className="rm-pay-setup" aria-label="Setup checklist">
+      <p className="rm-pay-setup-title">Setup checklist: {checklist.filter(item => item.done).length} of {checklist.length} saved</p>
+      <ul className="rm-pay-list">{checklist.map(item => <li key={item.label} className={'rm-pay-item' + (item.done ? ' rm-pay-item--saved' : '')}>
+        <span className="rm-pay-mark" aria-hidden="true">{item.done ? '✓' : '!'}</span>
+        <span className="rm-pay-item-text">{item.label} <span className="rm-pay-state">{item.done ? 'Saved' : 'Missing'}</span></span>
+      </li>)}</ul>
+    </section>
     {!ready && <Notice>Clients cannot pay until the UPI ID, payee name and QR image are all saved.</Notice>}
     {!settings.inPersonAddress && <Notice>In-person sessions stay unavailable until an address is saved.</Notice>}
+    <div className="rm-pay-columns">
     <Panel title="UPI details and address">
       <form className="rm-form" noValidate onSubmit={event => {
         if (!changed) { event.preventDefault(); return; }
@@ -241,7 +279,13 @@ function PaymentSettingsEditor({ initial }: { initial: PaymentSettings }) {
           (event.target as HTMLFormElement).reset();
         }, { event });
       }}>
-        {settings.qrUrl && <img className="rm-payment-qr" src={settings.qrUrl + '?v=' + encodeURIComponent(settings.qrFileId ?? '')} alt="Current UPI QR code" width={200} height={200}/>}
+        {settings.qrUrl ? <figure className="rm-pay-qr">
+          <img className="rm-payment-qr" src={settings.qrUrl + '?v=' + encodeURIComponent(settings.qrFileId ?? '')} alt="Current UPI QR code" width={200} height={200}/>
+          <figcaption>Scan it with a UPI app to check it opens the right account.</figcaption>
+        </figure> : <div className="rm-pay-qr rm-pay-qr--empty">
+          <p className="rm-pay-qr-title">No QR code saved yet</p>
+          <p>Save the QR image from your UPI app, then upload it below.</p>
+        </div>}
         <RequestError error={qr.error}/>
         <Field label={settings.qrUrl ? 'Replace QR image' : 'QR image'} hint="PNG or JPEG, up to 2 MB." error={issue(qr.error, 'qr')}>
           {props => <input {...props} name="qr" type="file" accept="image/png,image/jpeg" disabled={qr.pending}/>}
@@ -249,6 +293,7 @@ function PaymentSettingsEditor({ initial }: { initial: PaymentSettings }) {
         <div className="rm-actions"><Action type="submit" disabled={qr.pending}>{qr.pending ? 'Uploading…' : 'Upload QR code'}</Action></div>
       </form>
     </Panel>
+    </div>
   </div>;
 }
 

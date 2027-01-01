@@ -13,6 +13,7 @@
     "test:meet-recorder:e2e": "node --import ../server/register-tsx.mjs --test test/e2e/meet-recorder.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/playfair-display": "^6.0.2",
     "@fontsource/dotgothic16": "^5.3.1",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/poppins": "^5.3.1",
