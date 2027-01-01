@@ -95,6 +95,7 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
     if (kind === 'cancelled') {
       content.push('This session will not take place.');
     } else {
+      if (kind === 'reminder' && notice.reminderBeforeMinutes === 120) content.push('Please be ready with a pen and paper.');
       if (online) {
         if (meet) content.push('Join on Google Meet:', meet);
         else content.push(meetToFollow);
@@ -134,7 +135,7 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
       case 'receipt_received':
         return render("We've received your payment receipt", [
           ...details, `First session: ${sessionTime(notice.firstSessionStart)}`, `Amount: ${amount}`, `Reference: ${notice.reference}`,
-          'Your session will be confirmed in the next 1–2 hours.',
+          'Your payment is under review. Your session will be confirmed in the next 1–2 hours.',
           ...(inWorkingHours(notice.uploadedAt) ? [] : ['Our working hours are Monday to Friday, 12 pm to 5 pm.']),
         ]);
       case 'receipt_to_verify':
