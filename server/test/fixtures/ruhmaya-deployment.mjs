@@ -1,17 +1,9 @@
 // Deterministic adapters for the startup smoke test, and the approved booking configuration example.
 
-import { bookingPolicy } from '../../src/ruhmaya/production.ts';
+import { bookingPolicy, businessSchedule } from '../../src/ruhmaya/production.ts';
 import { memoryBucket } from '../../src/storage/bucket.ts';
 
-// Session hours (stage plan §6.9): Monday to Friday, sessions start 12:00, 13:00, 14:00, 15:00 and 16:00 IST.
-// This is stored data, not code: an owner sends it with PUT /api/owner/booking/schedule.
-// `weekday` 0 is Sunday; 720 is 12:00 and 1020 is 17:00. Keep the deployment's current noticeMinutes and horizonDays.
-export const businessSchedule = {
-  zone: 'Asia/Kolkata', stepMinutes: 60, noticeMinutes: 30, horizonDays: 45,
-  hours: [1, 2, 3, 4, 5].map(weekday => ({ weekday, startMinute: 720, endMinute: 1020 }))
-};
-
-export { bookingPolicy };
+export { bookingPolicy, businessSchedule };
 
 export async function configureRuhmaya(env) {
   const disabledOwner = {

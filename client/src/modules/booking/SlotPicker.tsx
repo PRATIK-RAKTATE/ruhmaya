@@ -21,6 +21,13 @@ function readAvailability(request: ApiRequest, path: `/api/${string}`, date: str
 export const overlaps = (first: Slot, second: Slot) => Date.parse(first.start) < Date.parse(second.end) &&
   Date.parse(second.start) < Date.parse(first.end);
 
+const week = 7 * 24 * 60 * 60 * 1000;
+/** A programme's sessions are exactly one week apart, so each pick limits which other times can complete it. */
+const fitsProgramme = (slot: Slot, selected: readonly Slot[], count: number) => selected.every(item => {
+  const gap = Math.abs(Date.parse(slot.start) - Date.parse(item.start));
+  return gap % week === 0 && gap < count * week;
+});
+
 export async function recheckSlots(request: ApiRequest, serviceId: string, selected: SelectedSlot[], signal: AbortSignal,
   { allowUnchecked = true } = {}) {
   const dates = [...new Set(selected.map(slot => dateKey(slot.start, slot.zone)))];
@@ -37,9 +44,10 @@ export async function recheckSlots(request: ApiRequest, serviceId: string, selec
   });
 }
 
-export function SlotPicker({ request, availabilityPath, initialDay, selected, select, count, refresh, disabled }: {
+export function SlotPicker({ request, availabilityPath, initialDay, selected, select, count, weekly = false, refresh, disabled }: {
   request: ApiRequest; availabilityPath: `/api/${string}`; initialDay?: string;
-  selected: SelectedSlot[]; select: (slots: SelectedSlot[]) => void; count: number; refresh: number; disabled?: boolean;
+  selected: SelectedSlot[]; select: (slots: SelectedSlot[]) => void; count: number; weekly?: boolean;
+  refresh: number; disabled?: boolean;
 }) {
   const initialDate = dateKey(Date.now(), 'UTC');
   const [range, setRange] = useState(initialDay);
@@ -53,47 +61,55 @@ export function SlotPicker({ request, availabilityPath, initialDay, selected, se
   const zone = read.data?.zone;
   const today = zone ? dateKey(Date.now(), zone) : initialDate;
   const first = range ?? today;
-  const date = activeDate ?? first;
-  const slots = read.data?.slots.filter(slot => dateKey(slot.start, read.data!.zone) === date) ?? [];
+  const last = addDays(first, 6);
+  const open = (read.loading ? [] : read.data?.slots ?? []).map(slot => ({ slot, day: dateKey(slot.start, read.data!.zone) }))
+    .filter(({ slot, day }) => day >= first && day <= last && (!weekly || fitsProgramme(slot, selected, count)));
+  const dates = [...new Set(open.map(item => item.day))].sort();
+  const date = activeDate && dates.includes(activeDate) ? activeDate : dates[0];
+  const slots = open.filter(item => item.day === date).map(item => item.slot);
   const dateDisplay = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
   const weekday = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short' });
   const time = zone && new Intl.DateTimeFormat('en-IN', {
     timeZone: zone, hour: 'numeric', minute: '2-digit',
   });
-  const dates = Array.from({ length: 7 }, (_, i) => addDays(first, i));
-  function goTo(next: string) {
+  const showDay = (day: string) => dateDisplay.format(new Date(day));
+  const canGoForward = addDays(first, 7) <= addDays(today, 180);
+  function goTo(next: string, day?: string) {
     setRange(next);
-    setActiveDate(next);
+    setActiveDate(day);
     setDateInput(undefined);
   }
 
   return <div className="booking-stack">
     <div className="booking-date-controls">
       <Field label="Jump to a date">
-        {props => <input {...props} type="date" value={dateInput ?? date} min={today} max={addDays(today, 180)} disabled={disabled}
+        {props => <input {...props} type="date" value={dateInput ?? activeDate ?? date ?? first} min={today} max={addDays(today, 180)} disabled={disabled}
           onChange={event => {
             const input = event.target;
             setDateInput(input.value);
-            if (input.value && input.validity.valid) goTo(input.value);
+            if (input.value && input.validity.valid) goTo(input.value, input.value);
           }}/>}
       </Field>
       <div className="booking-actions">
         <Action tone="secondary" type="button" data-square="" aria-label="Previous week" disabled={disabled || first <= today}
           onClick={() => goTo(addDays(first, -7) < today ? today : addDays(first, -7))}><ChevronLeft size={18}/></Action>
-        <Action tone="secondary" type="button" data-square="" aria-label="Next week" disabled={disabled || addDays(first, 7) > addDays(today, 180)}
+        <Action tone="secondary" type="button" data-square="" aria-label="Next week" disabled={disabled || !canGoForward}
           onClick={() => goTo(addDays(first, 7))}><ChevronRight size={18}/></Action>
       </div>
     </div>
-    <div className="booking-days" role="group" aria-label="Appointment dates">
-      {dates.map(day => <Action tone="secondary" key={day} type="button" disabled={disabled || day < today || day > addDays(today, 180)}
+    <p className="booking-muted">Open days, {showDay(first)} – {showDay(last)}</p>
+    {dates.length > 0 && <div className="booking-days" role="group" aria-label="Appointment dates">
+      {dates.map(day => <Action tone="secondary" key={day} type="button" disabled={disabled}
         aria-pressed={day === date} onClick={() => { setActiveDate(day); setDateInput(undefined); }}>
         <span>{weekday.format(new Date(day))}</span>
-        <strong>{dateDisplay.format(new Date(day))}</strong>
+        <strong>{showDay(day)}</strong>
       </Action>)}
-    </div>
+    </div>}
     <div className="booking-times">
       <h3>Available times {zone && <small>({zone})</small>}</h3>
       <ReadFeedback loading={read.loading} error={read.error ? errorMessage(read.error) : undefined} retry={read.refresh} label="available times"/>
+      {!read.loading && !read.error && activeDate && date && activeDate !== date &&
+        <p role="status">No open times on {showDay(activeDate)}. Showing the next open day.</p>}
       {!read.loading && !read.error && (slots.length && time ? <div className="booking-slot-grid" role="group" aria-label={`Available times on ${date}`}>
         {slots.map(slot => {
           const chosen = selected.some(item => item.start === slot.start);
@@ -101,11 +117,25 @@ export function SlotPicker({ request, availabilityPath, initialDay, selected, se
           return <Action tone="secondary" type="button" aria-pressed={chosen} disabled={disabled || blocked} key={slot.start}
             onClick={() => {
               if (chosen) select(selected.filter(item => item.start !== slot.start));
-              else if (time && zone) select(count === 1 ? [{ ...slot, zone }] : [...selected, { ...slot, zone }]
-                .sort((a, b) => Date.parse(a.start) - Date.parse(b.start)));
+              else if (time && zone) {
+                const next = count === 1 ? [{ ...slot, zone }] : [...selected, { ...slot, zone }]
+                  .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+                select(next);
+                if (weekly && next.length < count) {
+                  // Move to the first week that still needs a session.
+                  const starts = next.map(item => Date.parse(item.start));
+                  const missing = Array.from({ length: count }, (_, i) => starts[0] + i * week).find(start => !starts.includes(start))!;
+                  goTo(dateKey(missing, zone));
+                }
+              }
             }}>{time.format(new Date(slot.start))}</Action>;
         })}
-      </div> : <p role="status">No times are available on this date.</p>)}
+      </div> : <div className="booking-stack booking-compact">
+        <p role="status">{weekly && selected.length > 0 ?
+          'The matching time isn’t open in these days. Try another week, or remove your selected times and start with a different one.' :
+          'No open times in these days.'}</p>
+        {canGoForward && <Action tone="secondary" type="button" disabled={disabled} onClick={() => goTo(addDays(first, 7))}>Show the next week</Action>}
+      </div>)}
     </div>
   </div>;
 }

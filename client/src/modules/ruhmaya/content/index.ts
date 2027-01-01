@@ -4,6 +4,7 @@ export { faq } from './faq.ts';
 export { footer } from './footer.ts';
 export { home } from './home.ts';
 export { howWeWork } from './how-we-work.ts';
+export { privacy, terms } from './legal.ts';
 export { offerings, progressDetails, selfDiscoveryDetails } from './offerings.ts';
 export { ourStory } from './our-story.ts';
 export { philosophy } from './philosophy.ts';

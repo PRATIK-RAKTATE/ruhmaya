@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const envDir = fileURLToPath(new URL('../', import.meta.url));
-const appPage = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
+const appPage = /^\/(?:$|(?:about|our-story|why-ruhmaya|how-we-work|faq|services|enquiry|contact|privacy|terms|intake|onboarding|staff|owner|client|book|booking|reflect|assistant)(?:\/|$))/;
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir, ['BRAINER_DEV_API_PORT', 'BRAINER_PORT', 'PORT']);

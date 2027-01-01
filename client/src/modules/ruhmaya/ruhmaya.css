@@ -389,7 +389,7 @@ html:has(.rm-header--public) { scroll-padding-top: 6.5rem; }
 .rm-intake-wizard .rm-actions button:last-child { margin-left: auto; }
 .rm-intake-wizard .rm-intake-section h3 { color: var(--rm-accent); font-size: .9rem; letter-spacing: .05em; }
 
-.rm-intake-toast {
+.rm-toast {
   position: fixed;
   z-index: 80;
   top: 18px;
@@ -407,7 +407,7 @@ html:has(.rm-header--public) { scroll-padding-top: 6.5rem; }
   box-shadow: 0 10px 36px #0006;
   font: 500 15px/1.5 var(--rm-font-ui);
 }
-.rm-intake-toast button {
+.rm-toast button {
   margin-left: auto;
   border: none;
   color: inherit;
@@ -430,8 +430,18 @@ html:has(.rm-header--public) { scroll-padding-top: 6.5rem; }
 
 /* Edit services: cards side by side where there is room. */
 .rm-svc-edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1.25rem; align-items: start; }
-.rm-svc-edit-facts { margin: 0 0 1rem; color: var(--rm-muted); }
+.rm-svc-edit-facts { margin: 0; color: var(--rm-muted); }
 .rm-svc-edit-unsaved { padding: 0.2rem 0.65rem; border: 1px solid var(--rm-gold-deep); border-radius: 999px; background: var(--rm-gold-tint); color: var(--rm-ink); font-size: 0.85rem; white-space: nowrap; }
 .rm-svc-edit-price { position: relative; display: block; max-width: 14rem; }
 .rm-svc-edit-price > span { position: absolute; left: 0.9rem; top: 50%; transform: translateY(-50%); color: var(--rm-muted); }
 .rm-svc-edit-price > input { width: 100%; padding-left: 2rem; }
+
+/* My bookings is in the contact bar; the collapsed menu has it where that part of the bar is hidden. */
+.ruhmaya .rm-header-bookings { display: none; }
+@media (max-width: 62rem) {
+  .ruhmaya .rm-header-bookings { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--rm-navy); font-weight: 500; text-decoration: none; }
+}
+
+/* Edit services: Online / In-Person switch. */
+.rm-format-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 26rem; }
+.ruhmaya .rm-form[hidden] { display: none; }

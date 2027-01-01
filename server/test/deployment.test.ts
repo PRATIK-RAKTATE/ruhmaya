@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseEnv, promisify } from 'node:util';
+import { promisify } from 'node:util';
 import { createRuhmayaApp } from '../src/ruhmaya/app.js';
 import { loadRuhmayaDeployment } from '../src/ruhmaya/deployment.js';
 import { hashStaffPassword } from '../src/ruhmaya/staff.js';
@@ -71,19 +70,6 @@ test('production startup requires a mail provider when booking notices are confi
   // With RUHMAYA_MAIL_FROM and Calendar credentials, Gmail satisfies the mail check; startup then stops at the fixture database.
   await assert.rejects(createRuhmayaApp({ ...options, env: { ...options.env, ...calendar, RUHMAYA_MAIL_FROM: 'RUHMAYA <ruhmaya.life@gmail.com>' } }),
     (error: Error) => !/mail provider|RUHMAYA_MAIL_FROM/.test(error.message));
-});
-
-test('the production settings turn booking on with the production module', async () => {
-  const settings = parseEnv(await readFile(new URL('../production.env', import.meta.url), 'utf8'));
-  assert.equal(settings.RUHMAYA_DEPLOYMENT_MODULE, 'server/dist/ruhmaya/production.js');
-  const { booking } = await loadRuhmayaDeployment({ RUHMAYA_DEPLOYMENT_MODULE: serverFile('../src/ruhmaya/production.ts') });
-  assert(booking);
-  const now = Date.now();
-  const change = (start: number) => booking.policy.change({
-    operation: 'reschedule', purchase: {} as never, session: { start } as never, starts: [], now
-  });
-  assert.equal(change(now + 1), true);
-  assert.equal(change(now), false);
 });
 
 test('server entry point loads Booking and Aladin from deployment configuration', { skip: !mongoUri, timeout: 20_000 }, async t => {

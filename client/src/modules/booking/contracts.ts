@@ -33,6 +33,7 @@ export interface Appointment extends Slot {
   eventStatus: CalendarStatus;
   meetStatus: CalendarStatus;
   instructorId?: string;
+  changes: { cancel: boolean; reschedule: boolean };
   joinUrl?: string;
   email?: { appointmentNotice: DeliveryStatus; joiningInstructions: DeliveryStatus };
 }
