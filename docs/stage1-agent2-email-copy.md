@@ -239,9 +239,55 @@ Online
 
 4 January 2027 at 10:30 am IST
 
+Please be ready with a pen and paper.
+
 Join on Google Meet:
 
 https://meet.google.com/abc-defg-hij
+
+Team RUHMAYA
+
+## 2-hour session flow in person · Client
+
+**Subject** Reminder: your RUHMAYA session starts in 2 hours
+
+Flow of our Ruhmaya 45min Session
+
+5 mins Greeting, Prayer and our policies
+
+Your Story – 15 Minutes
+This is the clients time to speak
+We encourage you to share what has been bothering you the most, what you have been experiencing emotionally and what you would like to work on.
+Wherever possible, share real-life examples or incidents that will help us understand your experiences better.
+Remember, there is no right or wrong way to express yourself.
+
+Understanding & Working Together – 15 Minutes
+This is an interactive, two-way conversation.
+Together, we try to identify recurring patterns, understand possible emotional triggers and connect your experiences with relevant Ruhmaya concepts.
+Based on our discussion, we identify an area to work on and set a simple, practical exercise for you to practise between sessions.
+
+Relaxation & Visualisation – 10 Minutes
+We conclude with a guided visualisation meditation designed to help you slow down, release some of the tension you may be carrying and reconnect with a calmer state of mind.
+This is your time to pause, breathe and reconnect with yourself.
+
+A Little Reminder Before We Begin
+•You don’t have to come with all the answers.
+•You don’t have to pretend to be strong.
+•You don’t have to figure everything out today.
+•Just come as you are.
+
+At Ruhmaya, this is your time, your space and your journey.
+Pause. Breathe. Reconnect.
+
+Clarity
+
+In-Person
+
+4 January 2027 at 10:30 am IST
+
+Please be ready with a pen and paper.
+
+Address: 12 Garden Road, Bengaluru
 
 Team RUHMAYA
 
@@ -293,7 +339,7 @@ Amount: ₹1,200.00
 
 Reference: RM-ABC234
 
-Your session will be confirmed in the next 1–2 hours.
+Your payment is under review. Your session will be confirmed in the next 1–2 hours.
 
 Our working hours are Monday to Friday, 12 pm to 5 pm.
 

@@ -221,7 +221,7 @@ test('receipt received email shows the working hours line only outside Mon–Fri
   ] as const) {
     const draft = templates.paymentNotice({ ...receiptNotice, uploadedAt: Date.parse(uploadedAt) });
     assert.equal(draft.text.includes(workingHours), outside, uploadedAt);
-    assert.match(draft.text, /Your session will be confirmed in the next 1–2 hours\./);
+    assert.match(draft.text, /Your payment is under review\. Your session will be confirmed in the next 1–2 hours\./);
   }
 });
 
@@ -310,6 +310,7 @@ async function reviewDrafts() {
     ['24-hour reminder with onboarding', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 1440, onboardingFormPending: true }],
     ['1-hour reminder in person', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 60, online: false }],
     ['2-hour session flow', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120 }],
+    ['2-hour session flow in person', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120, online: false, joinUrl: undefined }],
     ['Meet link now available', { ...bookingNotice, kind: 'meet_ready' }],
   ] satisfies readonly [string, Notice][];
   const drafts: [string, Pick<Draft, 'subject' | 'text' | 'html'>][] = [];
