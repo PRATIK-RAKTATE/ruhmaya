@@ -6,6 +6,7 @@ import type {
   Amount, BookingDependencies, Checkout, PaymentAttempt, PaymentObservation, Purchase, Webhook,
 } from './contracts.js';
 import type { Email } from './email.js';
+import type { Notifications } from './notifications.js';
 import { isMissing } from '../storage/bucket.js';
 import { checkReceipt, storeReceipt, uploadReceipt } from './receipts.js';
 import type { BookingData, BookingStore } from './store.js';
@@ -53,7 +54,8 @@ export async function readPaymentSettings(reader: BookingDependencies<unknown>['
 
 export class Payments<P> {
   private readonly now: () => number;
-  constructor(private readonly store: BookingStore, private readonly deps: BookingDependencies<P>, private readonly email: Email<P>) {
+  constructor(private readonly store: BookingStore, private readonly deps: BookingDependencies<P>, private readonly email: Email<P>,
+    private readonly notifications: Notifications<P>) {
     this.now = deps.now ?? Date.now;
   }
 
@@ -206,6 +208,7 @@ export class Payments<P> {
       await data.put('purchases', fresh);
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_received');
       await this.email.queuePaymentNotice(data, fresh, attempt, 'receipt_to_verify');
+      await this.notifications.receiptToCheck(data, fresh, attempt);
       return { receiptUploadedAt: new Date(uploadedAt).toISOString() };
     }).catch(async error => {
       // A lost commit acknowledgement can hide a saved record. Keep the file if its record exists.
@@ -301,6 +304,7 @@ export class Payments<P> {
       if (!applied.accepted) throw new BookingError(409, 'payment_observation_mismatch');
       await data.put('receipts', { ...file, deleteAfter: at + 180 * day });
       if (decision === 'reject') await this.email.queuePaymentNotice(data, purchase, attempt, 'payment_rejected');
+      await this.notifications.paymentReviewed(data, purchase, attempt, decision);
       return { attempt, workQueued: applied.queuedConfirmation || decision === 'reject' };
     });
     if (result.workQueued) this.deps.onWorkQueued?.();

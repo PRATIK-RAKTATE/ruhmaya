@@ -12,6 +12,7 @@ import type {
 import { nextPurchaseNumber } from './store.js';
 import type { BookingData, BookingStore } from './store.js';
 import { Email, visitorDelivery } from './email.js';
+import type { Notifications } from './notifications.js';
 import { flag, getPurchase, paymentReference, readPaymentSettings } from './payments.js';
 import { sweepReceiptFiles } from './receipts.js';
 
@@ -87,6 +88,7 @@ export class Booking<P> {
     private readonly store: BookingStore,
     private readonly deps: BookingDependencies<P>,
     private readonly email: Email<P>,
+    private readonly notifications: Notifications<P>,
     private readonly syncExternal?: () => Promise<void>,
   ) {
     this.now = deps.now ?? Date.now;
@@ -636,6 +638,7 @@ export class Booking<P> {
           if (error.code === 'slot_unavailable' || error.code === 'programme_schedule_not_allowed') {
             delete current.confirmAt;
             flag(current, 'slot_unavailable');
+            await this.notifications.bookingUnavailable(data, current);
             for (const session of await this.sessions(data, current)) {
               if (session.status !== 'confirmation_pending') continue;
               session.status = 'unavailable';
@@ -720,6 +723,7 @@ export class Booking<P> {
       current.attention = current.attention.filter(item => !['slot_unavailable', 'calendar_unavailable', 'paid_after_expiry_or_cancellation'].includes(item));
       await data.put('purchases', current);
       for (const session of confirmed) await data.put('sessions', session);
+      await this.notifications.bookingConfirmed(data, current, confirmed[0]);
       for (const session of confirmed) {
         await this.email.queueNotice(data, current, session, 'confirmation');
         await this.email.queueNotice(data, current, session, 'reminder');

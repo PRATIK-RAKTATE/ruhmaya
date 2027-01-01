@@ -4,6 +4,7 @@ import { api, ApiError, identityEvents, resetPrivateRequests } from './api.js';
 import type { ApiAudience } from './api.js';
 import { useIntakeReceipts } from './intake-receipts.js';
 import { localURL } from './navigation.js';
+import { removeDevice } from './push.js';
 
 export type Staff = { kind: 'staff'; id: string; role: 'owner' | 'instructor' };
 export type Client = { kind: 'client'; id: string };
@@ -139,6 +140,8 @@ export function SessionProvider({ children, staffActive, clientActive }: {
       staff.beginSignOut();
       receipts.clear();
       try {
+        // While the session can still remove it. Signing out goes ahead if this fails.
+        await removeDevice(signal).catch(() => {});
         await api('/api/staff/session', { method: 'DELETE', signal });
         staff.change({ status: 'signed-out' });
       } catch (error) {

@@ -9,6 +9,7 @@ import logo from '../modules/ruhmaya/assets/ruhmaya-logo.png';
 import logoLight from '../modules/ruhmaya/assets/ruhmaya-logo-light.png';
 import { IntakeReceiptProvider } from '../modules/ruhmaya/intake-receipts.js';
 import { Link, NavigationContext, localURL, useNavigation } from '../modules/ruhmaya/navigation.js';
+import { NotificationBanner, NotificationBell, useNotifications } from '../modules/ruhmaya/notifications.js';
 import { EnquiriesPage, EnquiryRecordPage, IntakeRecordPage, IntakesPage } from '../modules/ruhmaya/records.js';
 import { EnquiryPage, ServicesPage } from '../modules/ruhmaya/public-pages.js';
 import { matchPath, paths } from '../modules/ruhmaya/routes.js';
@@ -180,6 +181,7 @@ function Header({ access }: { access: Audience }) {
   const clientAccess = useResource(async signal => client.status === 'ready'
     ? api<ClientAccess | null>('/api/public/client-access', { signal }) : null, client.status);
   const workspace = (access === 'staff' || access === 'owner') && staff.status === 'ready';
+  const notifications = useNotifications(workspace && staff.account.role === 'owner' && navigation.available(paths.ownerBookings));
   const current = (href: string) => navigation.pathname === href || (href !== '/' && navigation.pathname.startsWith(href + '/'));
   const BrandLink = current(paths.home) ? 'a' : Link;
   const options = workspace
@@ -202,6 +204,7 @@ function Header({ access }: { access: Audience }) {
       <div className="rm-header-inner">
         <BrandLink className="rm-brand" href={paths.home} aria-label="RUHMAYA home" aria-current={current(paths.home) ? 'page' : undefined}>
           {workspace ? <>RUHMAYA<span aria-hidden="true"/></> : <img src={logo} width={640} height={211} alt=""/>}</BrandLink>
+        {notifications.enabled && <NotificationBell notifications={notifications}/>}
         <Action ref={menu} tone="secondary" className="rm-menu" aria-controls="rm-nav" aria-expanded={open}
           onClick={() => setOpen(value => !value)}>{icon(open ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18')}{open ? 'Close' : 'Menu'}</Action>
         <nav className="rm-nav" id="rm-nav" data-open={open} aria-label={workspace ? 'Staff navigation' : 'Main navigation'}>
@@ -227,6 +230,7 @@ function Header({ access }: { access: Audience }) {
         </nav>
       </div>
     </header>
+    <NotificationBanner notifications={notifications}/>
     {exit.error ? <div className="rm-header-error"><RequestError error={exit.error}/></div> : null}
   </>;
 }
@@ -298,6 +302,15 @@ export function App() {
       }
     };
   }, [location]);
+  // A tapped notification reuses an open owner page. Listening here also covers the sign-in page.
+  useEffect(() => {
+    const open = (event: MessageEvent) => {
+      const { type, path } = event.data ?? {};
+      if (type === 'ruhmaya:open' && typeof path === 'string') navigation.navigate(path);
+    };
+    navigator.serviceWorker?.addEventListener('message', open);
+    return () => navigator.serviceWorker?.removeEventListener('message', open);
+  }, [navigation]);
   const matched = matchRoute(navigation.pathname);
   return <NavigationContext.Provider value={navigation}>
     <IntakeReceiptProvider>

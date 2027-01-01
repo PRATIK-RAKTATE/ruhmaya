@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build && vite build --mode ruhmaya",
-    "build:site": "vite build --mode site && mv ../dist/site/ruhmaya.html ../dist/site/index.html && sed -i '/\\/services</d' ../dist/site/sitemap.xml",
+    "build:site": "vite build --mode site && mv ../dist/site/ruhmaya.html ../dist/site/index.html && sed -i '/\\/services</d' ../dist/site/sitemap.xml && rm -r ../dist/site/owner-sw.js ../dist/site/owner.webmanifest ../dist/site/assets/owner",
     "check": "tsc -p tsconfig.json",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "dev": "vite",

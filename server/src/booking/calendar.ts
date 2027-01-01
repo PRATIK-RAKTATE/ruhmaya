@@ -173,7 +173,7 @@ export class CalendarSync<P> {
       for (const item of collected) {
         const docId = eventDocId(this.calendarId, item.eventId);
         if (item.status === 'cancelled' || item.start === undefined || item.end === undefined || item.end <= item.start) {
-          await deleteOrCancel(data, docId, syncedAt);
+          await data.remove('calendarEvents', docId);
           if (item.sessionId && await this.reconcileMissingSessionEvent(data, item.sessionId, syncedAt)) {
             queuedRestore = true;
           }
@@ -209,7 +209,7 @@ export class CalendarSync<P> {
         if (activeIds.has(old._id)) continue;
         // Remove stale entries inside the scanned window that are no longer present in Google Calendar.
         if (old.start < windowEnd && old.end > windowStart) {
-          await deleteOrCancel(data, old._id, syncedAt);
+          await data.remove('calendarEvents', old._id);
           if (old.sessionId && await this.reconcileMissingSessionEvent(data, old.sessionId, syncedAt)) {
             queuedRestore = true;
           }
@@ -348,7 +348,7 @@ export class CalendarSync<P> {
         delete state.joinUrl;
         delete state.failure;
         delete state.dueAt;
-        await deleteOrCancel(data, eventDocId(this.calendarId, state.eventId), this.now());
+        await data.remove('calendarEvents', eventDocId(this.calendarId, state.eventId));
       } else if (result) {
         const oldUrl = state.joinUrl;
         state.event = 'ready';
@@ -380,17 +380,6 @@ export class CalendarSync<P> {
       }
       await data.put('sessions', current);
     });
-  }
-}
-
-async function deleteOrCancel(data: BookingData, id: string, syncedAt: number) {
-  if (data.remove) {
-    await data.remove('calendarEvents', id);
-    return;
-  }
-  const existing = await data.get('calendarEvents', id);
-  if (existing) {
-    await data.put('calendarEvents', { ...existing, status: 'cancelled', syncedAt });
   }
 }
 

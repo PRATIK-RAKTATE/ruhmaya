@@ -8,10 +8,12 @@ import { staffStatuses } from './booking.js';
 import type { Booking } from './booking.js';
 import type { CalendarSync } from './calendar.js';
 import type { Email } from './email.js';
+import type { Notifications } from './notifications.js';
 import type { Payments } from './payments.js';
+import { isPushEndpoint } from './push.js';
 import { receiptTypes } from './receipts.js';
 
-type Operations<P> = { booking: Booking<P>; payments: Payments<P>; calendar: CalendarSync<P>; email: Email<P> };
+type Operations<P> = { booking: Booking<P>; payments: Payments<P>; calendar: CalendarSync<P>; email: Email<P>; notifications: Notifications<P> };
 const id = z.string().trim().min(1).max(128);
 const instant = z.iso.datetime({ offset: true }).transform(value => Date.parse(value));
 const availabilityRange = z.object({ from: instant, to: instant }).transform(({ from, to }) => ({ start: from, end: to }));
@@ -24,6 +26,16 @@ const createPurchase = z.strictObject({
   intakeReceiptToken: z.string().regex(/^[a-f0-9]{64}$/).optional(), starts,
 }).refine(input => !input.intakeReceiptToken || !!input.intakeId, { path: ['intakeId'] });
 const attachIntake = z.strictObject({ intakeId: id, receiptToken: z.string().regex(/^[a-f0-9]{64}$/) });
+const notificationId = z.string().regex(/^[a-f0-9]{64}$/);
+const readNotifications = z.union([
+  z.strictObject({ ids: z.array(notificationId).min(1).max(100) }), z.strictObject({ upTo: notificationId }),
+]);
+const endpoint = z.string().max(2048).refine(isPushEndpoint, 'Use a browser push subscription.');
+// An uncompressed P-256 point and a 16-byte secret, as RFC 8291 defines them.
+const pushSubscription = z.strictObject({
+  endpoint, keys: z.strictObject({ p256dh: z.string().regex(/^B[\w-]{86}$/), auth: z.string().regex(/^[\w-]{22}$/) }),
+});
+const pushDevice = z.strictObject({ endpoint });
 const raw = express.raw({ type: () => true, limit: '256kb', inflate: false });
 const json = express.json({ limit: '24kb' });
 const manualPaymentParams = z.strictObject({ purchaseId: id });
@@ -64,7 +76,7 @@ const handleReceiptError: ErrorRequestHandler = (error, req, _res, next) => {
 };
 
 export function createBookingRouters<P>(operations: Operations<P>, principal: (request: Request) => P | Promise<P>) {
-  const { booking, calendar, email, payments } = operations;
+  const { booking, calendar, email, notifications, payments } = operations;
   const publicRoutes = express.Router();
   const visitor = express.Router();
   const staff = express.Router();
@@ -197,6 +209,30 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
   });
   staff.post('/sessions/:sessionId/calendar/retry', async (req, res) => {
     await calendar.retry(await principal(req), id.parse(req.params.sessionId));
+    res.sendStatus(204);
+  });
+
+  staff.get('/notifications', async (req, res) => {
+    const { before } = z.strictObject({ before: notificationId.optional() }).parse(req.query);
+    res.json(await notifications.list(await principal(req), before));
+  });
+  staff.post('/notifications/read', async (req, res) => {
+    await notifications.markRead(await principal(req), readNotifications.parse(req.body));
+    res.sendStatus(204);
+  });
+  staff.get('/notifications/push', async (req, res) => {
+    res.json(await notifications.pushKey(await principal(req)));
+  });
+  staff.put('/notifications/devices', async (req, res) => {
+    await notifications.registerDevice(await principal(req), pushSubscription.parse(req.body));
+    res.sendStatus(204);
+  });
+  staff.delete('/notifications/devices', async (req, res) => {
+    await notifications.forgetDevice(await principal(req), pushDevice.parse(req.body).endpoint);
+    res.sendStatus(204);
+  });
+  staff.post('/notifications/test', async (req, res) => {
+    await notifications.testDevice(await principal(req), pushDevice.parse(req.body).endpoint);
     res.sendStatus(204);
   });
 

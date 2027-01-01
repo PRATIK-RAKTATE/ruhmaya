@@ -3,6 +3,7 @@ import { CalendarSync } from './calendar.js';
 import type { BookingDependencies } from './contracts.js';
 import { Email } from './email.js';
 import { Payments } from './payments.js';
+import { Notifications } from './notifications.js';
 import type { BookingStore } from './store.js';
 
 export * from './contracts.js';
@@ -10,6 +11,7 @@ export { createMongoBookingStore } from './store.js';
 export type { BookingStore, BookingData, BookingQuery, Collection } from './store.js';
 export { createBookingRouters } from './routes.js';
 export { CalendarApiError, createGoogleCalendar } from './google-calendar.js';
+export { createPushSender, loadPushConfig } from './push.js';
 export { createCalendarTokenProvider, loadCalendarConfig } from './calendar-config.js';
 export type { CalendarConfig, CalendarCredentials } from './calendar-config.js';
 
@@ -26,19 +28,20 @@ export function createBooking<P>(store: BookingStore, deps: BookingDependencies<
       [...offsets].some(offset => !Number.isSafeInteger(offset) || offset < 1 || offset > 180 * 1440)))) {
     throw new Error('Invalid booking policy');
   }
-  const email = new Email(store, deps);
-  const payments = new Payments(store, deps, email);
+  const notifications = new Notifications(store, deps);
+  const email = new Email(store, deps, notifications);
+  const payments = new Payments(store, deps, email, notifications);
   const calendar = new CalendarSync(store, deps, email);
-  const booking = new Booking(store, deps, email, async () => {
+  const booking = new Booking(store, deps, email, notifications, async () => {
     const state = await calendar.pullEvents(true);
     if (state.status === 'failed') throw new Error(state.lastError ?? 'calendar_sync_failed');
   });
-  return { booking, payments, calendar, email };
+  return { booking, payments, calendar, email, notifications };
 }
 
 export function startBookingWorkers<P>(feature: ReturnType<typeof createBooking<P>>, options: {
   pollMs?: number;
-  onError?(worker: 'booking' | 'calendar' | 'email'): void;
+  onError?(worker: 'booking' | 'notifications' | 'calendar' | 'email'): void;
   bindNudge?(nudge: () => void): void;
 } = {}) {
   let stopping = false;
@@ -51,7 +54,8 @@ export function startBookingWorkers<P>(feature: ReturnType<typeof createBooking<
   }
   async function run() {
     rerun = false;
-    for (const worker of ['booking', 'calendar', 'email'] as const) {
+    // Before calendar and email, so that a slow provider doesn't delay a push.
+    for (const worker of ['booking', 'notifications', 'calendar', 'email'] as const) {
       if (stopping) return;
       try { await feature[worker].runDue(); }
       catch { options.onError?.(worker); }

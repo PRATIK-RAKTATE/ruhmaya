@@ -5,6 +5,7 @@ import type {
   Appointment, BookingDependencies, BookingNoticeKind, Draft, FollowUpGuard, MailRecord, MailSource, Notice,
   PaymentAttempt, PaymentNotice, PaymentNoticeKind, Purchase, Webhook,
 } from './contracts.js';
+import type { Notifications } from './notifications.js';
 import type { BookingData, BookingStore } from './store.js';
 
 const draftSchema = z.object({
@@ -43,7 +44,8 @@ export async function visitorDelivery(data: BookingData, session: Appointment, e
 
 export class Email<P> {
   private readonly now: () => number;
-  constructor(private readonly store: BookingStore, private readonly deps: BookingDependencies<P>) {
+  constructor(private readonly store: BookingStore, private readonly deps: BookingDependencies<P>,
+    private readonly notifications: Notifications<P>) {
     this.now = deps.now ?? Date.now;
   }
 
@@ -320,6 +322,7 @@ export class Email<P> {
       }
       delete mail.lease;
       await data.put('email', mail);
+      await this.notifications.reminderResult(data, mail);
     });
   }
 
@@ -346,6 +349,7 @@ export class Email<P> {
         item.status = 'failed';
         delete item.lease;
         await data.put('email', item);
+        await this.notifications.reminderResult(data, item);
         return;
       }
       item.status = 'sending';
@@ -380,6 +384,7 @@ export class Email<P> {
         item.dueAt = this.now() + item.attempts.length * minute;
       }
       await data.put('email', item);
+      await this.notifications.reminderResult(data, item);
     });
   }
 

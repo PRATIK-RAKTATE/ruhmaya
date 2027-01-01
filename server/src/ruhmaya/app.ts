@@ -14,6 +14,7 @@ import type { BookingFollowUpEmail } from '../aladin/index.js';
 import { createRuhmayaBookingFeature } from '../booking/ruhmaya.js';
 import type { RuhmayaBookingOptions } from '../booking/ruhmaya.js';
 import { createCalendarTokenProvider, loadCalendarConfig } from '../booking/calendar-config.js';
+import { createPushSender, loadPushConfig } from '../booking/push.js';
 import { createGoogleCalendar } from '../booking/google-calendar.js';
 import { createGmailMail, loadMailFrom } from '../booking/gmail.js';
 import { loadLinkConfig } from '../google-account/provider.js';
@@ -35,7 +36,7 @@ import { checkOrigin, forbidden, handleError, id, missing, Problem, unauthentica
 import { Records } from './records.js';
 import { loadStaffAccounts, StaffSessions } from './staff.js';
 import { loadSubmissionPolicy, Submissions } from './submissions.js';
-import type { SubmissionEmail } from './submissions.js';
+import type { SubmissionEmail, SubmissionNotices } from './submissions.js';
 
 type ClientAction = Extract<Action, 'history:read' | 'preference:write' | 'chat:read' | 'chat:send' | 'booking:read' | 'booking:change' | 'summary:read' | 'followup:read'>;
 export interface ApprovedClientAccess {
@@ -65,6 +66,7 @@ export interface RuhmayaFeature {
   owner?: FeatureMount;
   client?: FeatureMount;
   email?: SubmissionEmail;
+  submissionNotices?: SubmissionNotices;
   history?: HistorySources;
   close?(): Promise<void>;
 }
@@ -131,6 +133,7 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
   const policy = loadSubmissionPolicy(env.RUHMAYA_SUBMISSION_POLICY);
   const meet = loadMeetConfig(env);
   const linkConfig = loadLinkConfig(env);
+  const pushConfig = loadPushConfig(env);
   const clientBrowser = options.clients?.browser;
   if (clientBrowser && (!clientBrowser.signInPath.startsWith('/') || clientBrowser.signInPath.startsWith('//') ||
       /[\\\x00-\x20\x7f#]/.test(clientBrowser.signInPath))) {
@@ -169,8 +172,9 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       features.push({ async close() { clearInterval(timer); } });
     }
     let email = options.email;
+    let submissionNotices: SubmissionNotices | undefined;
     const historySources = { ...options.history };
-    const submissions = new Submissions(records, access, policy, () => email);
+    const submissions = new Submissions(records, access, policy, () => email, () => submissionNotices);
     const chat = new Chat(records, access, !!options.clients?.actions.includes('chat:read') && options.clients.actions.includes('chat:send'));
     const context = new UserContext(records, access, submissions, chat, historySources);
     const services: FeatureServices = {
@@ -203,6 +207,8 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
       policy: { ...options.booking.policy, ownerEmail: env.RUHMAYA_OWNER_EMAIL?.trim() || undefined },
       calendar: bookingCalendar,
       isInstructor: options.booking.isInstructor ?? (id => staff.isInstructor(id)),
+      ownerCredential: id => staff.ownerCredential(id),
+      push: options.booking.push ?? (pushConfig && createPushSender(pushConfig, origin?.startsWith('https:') ? origin : 'https://ruhmaya.life')),
       publishConfirmations: options.aladin?.runFollowUps === true
     }, origin);
     if (booking) {
@@ -254,10 +260,17 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
         if (email) throw new Error('Multiple RUHMAYA submission email providers');
         email = feature.email;
       }
+      submissionNotices ??= feature.submissionNotices;
       if (Object.keys(feature.history ?? {}).some(key => key in historySources)) {
         throw new Error('Multiple RUHMAYA history providers for the same source');
       }
       Object.assign(historySources, feature.history);
+    }
+    if (submissionNotices) {
+      const sweep = () => void submissions.sweepNotices().catch(() => logger.warn({ event: 'ruhmaya_submission_notice_sweep_failed' }));
+      const timer = setInterval(sweep, 5 * 60_000).unref();
+      features.push({ async close() { clearInterval(timer); } });
+      sweep();
     }
 
     const app = express();
@@ -452,6 +465,15 @@ export async function createRuhmayaApp(options: RuhmayaOptions = {}) {
     app.use('/_ruhmaya/assets', express.static(join(applicationDirectory, 'assets'), {
       immutable: true, maxAge: '1y', index: false, redirect: false
     }), notFound);
+    // At the site root because a service worker only covers the folder it is served from. Browsers check it for updates.
+    for (const file of ['owner-sw.js', 'owner.webmanifest']) {
+      app.get('/' + file, (_req, res, next) => {
+        res.set('Cache-Control', 'no-cache');
+        res.sendFile(join(applicationDirectory, file), { cacheControl: false }, error => {
+          if (error) next((error as NodeJS.ErrnoException).code === 'ENOENT' ? missing() : error);
+        });
+      });
+    }
     app.get(applicationPaths, (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
       res.set('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");

@@ -61,6 +61,12 @@ export class StaffSessions {
     return this.accountsById.get(id)?.role === 'instructor';
   }
 
+  /** Changes with the password, like the version a session holds. Undefined unless the account is an owner. */
+  ownerCredential(id: string) {
+    const account = this.accountsById.get(id);
+    return account?.role === 'owner' ? digest(account.passwordHash) : undefined;
+  }
+
   instructors() {
     return [...this.accountsById.values()].filter(account => account.role === 'instructor')
       .map(account => ({ id: account.id }));

@@ -1,0 +1,38 @@
+.rm-bell { order: 1; }
+.rm-header-inner:has(> .rm-bell) { position: relative; }
+.ruhmaya .rm-bell-button { position: relative; min-width: 2.75rem; padding-inline: .6rem; }
+.rm-bell-count {
+  position: absolute; inset: -.45rem -.5rem auto auto;
+  min-width: 1.35rem; padding: .1rem .3rem; border-radius: 1rem;
+  background: var(--rm-error); color: #fff; font-size: .72rem; font-weight: 650; line-height: 1.15rem; text-align: center;
+}
+.rm-bell-panel {
+  position: absolute; z-index: 10; inset: calc(100% - .5rem) var(--rm-gutter) auto auto;
+  width: min(25rem, calc(100% - 2 * var(--rm-gutter))); max-height: min(38rem, calc(100dvh - 7rem)); overflow-y: auto;
+  display: grid; gap: .9rem; padding: 1.1rem;
+  background: var(--rm-surface); border: 1px solid var(--rm-line); border-radius: var(--rm-radius); box-shadow: 0 1rem 2.5rem #1029512e;
+}
+.rm-bell-panel[hidden] { display: none; }
+.rm-bell-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.rm-bell-head h2 { font-size: 1.15rem; }
+.rm-bell-link { justify-self: start; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--rm-accent); font-size: .9rem; font-weight: 600; text-decoration: underline; text-underline-offset: .24em; cursor: pointer; }
+.rm-bell-link:disabled { opacity: .6; cursor: default; }
+.rm-bell-list { list-style: none; display: grid; border-top: 1px solid var(--rm-line); }
+.rm-bell-list li { border-bottom: 1px solid var(--rm-line); }
+.ruhmaya .rm-bell-list a { display: grid; gap: .1rem; padding: .7rem .75rem; color: var(--rm-ink); font-size: .92rem; font-weight: 400; text-decoration: none; }
+.ruhmaya .rm-bell-list a:hover { background: var(--rm-bg); }
+.ruhmaya .rm-bell-list a:focus-visible { outline-offset: -2px; }
+.ruhmaya .rm-bell-list a[data-unread="true"] { background: var(--rm-gold-tint); box-shadow: inset 3px 0 var(--rm-gold-deep); }
+.rm-bell-list strong { font-weight: 500; }
+.rm-bell-list a[data-unread="true"] strong { font-weight: 700; }
+.rm-bell-list time { color: var(--rm-muted); font-size: .82rem; }
+.rm-bell-settings { display: grid; gap: .75rem; font-size: .92rem; }
+.rm-bell-sound { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; }
+.rm-push-banner { background: var(--rm-gold-tint); border-bottom: 1px solid var(--rm-gold); }
+.rm-push-banner > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; max-width: var(--rm-width); margin-inline: auto; padding: .8rem var(--rm-gutter); }
+
+@media (max-width: 68rem) {
+  /* Stays beside the Menu button, so the count is visible without opening the menu. */
+  .rm-bell { order: 0; margin-inline-start: auto; }
+  .rm-bell-panel { top: 4.5rem; }
+}

@@ -44,7 +44,7 @@ export type Action =
   | 'availability' | 'purchase:create' | 'purchase:read' | 'checkout'
   | 'client:bookings' | 'session:read' | 'session:reschedule' | 'session:cancel' | 'meet:read'
   | 'staff:list' | 'staff:read' | 'staff:schedule' | 'instructor:schedule' | 'staff:resolve'
-  | 'staff:payment' | 'staff:calendar' | 'email:submit' | 'email:read';
+  | 'staff:payment' | 'staff:calendar' | 'staff:notifications' | 'email:submit' | 'email:read';
 
 export type Access<P> = {
   buyer(principal: P): Promise<Buyer | undefined>;
@@ -325,6 +325,31 @@ export type MailRecord = Draft & {
   failure?: string;
 };
 
+export type NotificationKind = 'intake' | 'enquiry' | 'receipt_to_check' | 'payment_approved' | 'payment_rejected'
+  | 'booking_confirmed' | 'booking_attention' | 'reminder_sent' | 'reminder_failed';
+export type NotificationRecord = {
+  _id: string; kind: NotificationKind; title: string; body: string; path: string; createdAt: number;
+  /** Staff IDs. */
+  readBy: string[];
+  expiresAt: Date;
+};
+export type PushSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
+export type PushDevice = PushSubscription & {
+  _id: string; accountId: string; credentialVersion: string; createdAt: number; seenAt: number; expiresAt: Date;
+};
+/** A device shows one notification per tag, so a message delivered twice replaces itself. */
+export type PushMessage = { title: string; body: string; path: string; tag: string };
+export type PushJob = {
+  _id: string; deviceId: string; message: PushMessage; status: 'queued' | 'sending' | 'sent' | 'failed';
+  attempts: number; dueAt: number; lease?: string; failure?: string; expiresAt: Date;
+};
+export type PushResult = { outcome: 'sent' } | { outcome: 'gone' } | { outcome: 'retry'; status?: number; afterMs?: number } | { outcome: 'rejected'; status: number };
+export interface PushSender {
+  publicKey: string;
+  /** Resolves with the outcome, including when the push service can't be reached. */
+  send(subscription: PushSubscription, message: PushMessage): Promise<PushResult>;
+}
+
 export type BookingPolicy = {
   flow: 'pay_before_confirmation_without_hold';
   unpaidMinutes: number;
@@ -367,6 +392,10 @@ export type BookingDependencies<P> = {
   /** The payments/ folder of the shared file bucket. Receipts are stored there. */
   files?: FileStore;
   staffActorId?(principal: P): string | undefined;
+  /** Changes with the owner's password. Undefined when the account is gone or is not an owner. */
+  ownerCredential?(accountId: string): string | undefined;
+  /** Without it, owner notifications appear only in the bell. */
+  push?: PushSender;
   mail?: MailProvider;
   publishConfirmations?: boolean;
   now?: () => number;

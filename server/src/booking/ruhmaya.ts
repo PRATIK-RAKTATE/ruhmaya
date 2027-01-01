@@ -3,6 +3,7 @@ import { actorOf } from '../ruhmaya/access.js';
 import type { Action as HostAction, Client, Principal } from '../ruhmaya/access.js';
 import type { FeatureServices, RuhmayaFeature } from '../ruhmaya/app.js';
 import { offerOf, programmeOf } from '../ruhmaya/catalogue.js';
+import type { ProgrammeId } from '../ruhmaya/catalogue.js';
 import type { HistorySources } from '../ruhmaya/history.js';
 import { Problem } from '../ruhmaya/http.js';
 import type { DeliveryState, SubmissionEmail } from '../ruhmaya/submissions.js';
@@ -13,6 +14,7 @@ import { ruhmayaNotices } from './ruhmaya-notices.js';
 import type { BookingStore } from './store.js';
 
 type Caller = Principal | undefined;
+const programmeNames: Record<ProgrammeId, string> = { clarity: 'Clarity', 'self-discovery': 'Self Discovery', progress: 'Progress' };
 type Operations = ReturnType<typeof createBooking<Caller>>;
 type SubmissionNotice = Parameters<SubmissionEmail['submit']>[0];
 
@@ -61,7 +63,7 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
         case 'instructor:schedule':
           return principal.kind === 'staff' &&
             (principal.role === 'owner' || (principal.role === 'instructor' && target.instructorId === principal.id));
-        case 'staff:schedule': case 'staff:resolve': case 'staff:payment': case 'staff:calendar':
+        case 'staff:schedule': case 'staff:resolve': case 'staff:payment': case 'staff:calendar': case 'staff:notifications':
           return principal.kind === 'staff' && principal.role === 'owner';
         case 'email:submit':
           return target.source?.type === 'follow_up' && actor.kind === 'staff' && await allowed('followup:write');
@@ -213,6 +215,10 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
     owner: { path: '/booking', router: routers.staff },
     callbacks: { path: '/booking', router: routers.callbacks },
     email: options.submissionNotice ? submissionEmail(operations.email, options.submissionNotice) : undefined,
+    submissionNotices: {
+      record: (kind, submissionId, programme) =>
+        operations.notifications.submission(kind, submissionId, programme && programmeNames[programme]),
+    },
     history: historySources(store),
     close: worker === false ? undefined : startBookingWorkers(operations, {
       ...worker,
