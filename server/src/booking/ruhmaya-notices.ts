@@ -139,8 +139,9 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
           ...(inWorkingHours(notice.uploadedAt) ? [] : ['Our working hours are Monday to Friday, 12 pm to 5 pm.']),
         ]);
       case 'receipt_to_verify':
-        return render(`Payment receipt to verify – ${notice.reference}`, [
-          `Client: ${notice.visitorEmail}`, ...details, `Amount: ${amount}`, `Reference: ${notice.reference}`,
+        return render(`New session booking – ${sessionTime(notice.firstSessionStart)}`, [
+          'You have a new session booking. Please verify the payment to confirm it.',
+          `Client: ${notice.visitorEmail}`, ...details, `First session: ${sessionTime(notice.firstSessionStart)}`, `Amount: ${amount}`, `Reference: ${notice.reference}`,
           'View this booking in the Owner Area:', new URL(`/owner/bookings/${encodeURIComponent(notice.purchaseId)}`, config.origin),
         ]);
       case 'payment_rejected':

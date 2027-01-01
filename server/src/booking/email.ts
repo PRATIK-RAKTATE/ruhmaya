@@ -242,7 +242,7 @@ export class Email<P> {
     if (await data.get('email', id)) return;
     const source = { type: 'payment', id: attempt._id } as const;
     const now = this.now();
-    const firstSession = kind === 'receipt_received' && purchase.sessionIds[0]
+    const firstSession = kind !== 'payment_rejected' && purchase.sessionIds[0]
       ? await data.get('sessions', purchase.sessionIds[0]) : undefined;
     const details = {
       purchaseId: purchase._id, serviceName: purchase.service.name, online: purchase.service.online,
@@ -257,11 +257,13 @@ export class Email<P> {
         notice = { ...details, kind, reason, heldUntil: purchase.expiresAt };
       } else {
         if (!attempt.reference) throw new Error('Missing payment reference');
+        if (!firstSession) throw new Error('Missing first session');
+        const booking = { ...details, reference: attempt.reference, firstSessionStart: firstSession.start };
         if (kind === 'receipt_received') {
-          if (!firstSession || !attempt.receipt) throw new Error('Missing receipt details');
-          notice = { ...details, kind, reference: attempt.reference, firstSessionStart: firstSession.start, uploadedAt: attempt.receipt.uploadedAt };
+          if (!attempt.receipt) throw new Error('Missing receipt details');
+          notice = { ...booking, kind, uploadedAt: attempt.receipt.uploadedAt };
         } else {
-          notice = { ...details, kind, reference: attempt.reference };
+          notice = { ...booking, kind };
         }
       }
       message = noticeDraftSchema.parse({ ...paymentNotice(notice), to });

@@ -345,15 +345,19 @@ Our working hours are Monday to Friday, 12 pm to 5 pm.
 
 Team RUHMAYA
 
-## Receipt to verify · Owner
+## New booking to verify · Owner
 
-**Subject** Payment receipt to verify – RM-ABC234
+**Subject** New session booking – 4 January 2027 at 10:30 am IST
+
+You have a new session booking. Please verify the payment to confirm it.
 
 Client: alice@example.com
 
 Clarity
 
 Online
+
+First session: 4 January 2027 at 10:30 am IST
 
 Amount: ₹1,200.00
 

@@ -558,7 +558,7 @@ Rate limit receipt uploads per purchase (e.g. 10/hour) and per IP.
 | Trigger | To | Subject (draft) | Content |
 |---|---|---|---|
 | Receipt uploaded | Client | We've received your payment receipt | Offer, format, date/time, "confirmed in the next 1–2 hours" |
-| Receipt uploaded | Owner (`ruhmaya.life@gmail.com`) | Payment receipt to verify – RM-XXXXXX | Client, offer, amount, link to Owner Area booking |
+| Receipt uploaded | Owner (`ruhmaya.life@gmail.com`) | New session booking – date/time IST | Client, offer, date/time, amount, reference, link to Owner Area booking |
 | Approved + confirmed | Client | Your RUHMAYA session is confirmed | Date/time IST, **Meet link (Online)** or **address + directions (In-Person)**, calendar invite |
 | Approved + confirmed | Owner | Session confirmed – client name, date/time | Same details + Meet link. The client asked that the Google Meet message goes "to them also, and to me". The owner is also an attendee on the calendar event. |
 | Rejected | Client | Action needed for your RUHMAYA booking | Reason, link to upload again, hold time remaining |
