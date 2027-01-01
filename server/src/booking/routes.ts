@@ -134,6 +134,9 @@ export function createBookingRouters<P>(operations: Operations<P>, principal: (r
     const { after, status } = staffList.parse(req.query);
     res.json(await booking.staffList(await principal(req), after, status));
   });
+  staff.get('/agenda', async (req, res) => {
+    res.json(await booking.staffAgenda(await principal(req), availabilityRange.parse(req.query)));
+  });
   staff.get('/purchases/:purchaseId', async (req, res) => {
     res.json(await booking.staff(await principal(req), id.parse(req.params.purchaseId)));
   });

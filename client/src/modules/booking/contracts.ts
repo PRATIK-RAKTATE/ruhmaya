@@ -141,6 +141,16 @@ export interface Schedule {
   hours: { weekday: number; startMinute: number; endMinute: number }[];
 }
 
+export interface AgendaItem extends Slot {
+  sessionId: string;
+  purchaseId: string;
+  status: AppointmentStatus | 'to_verify' | 'needs_resolution';
+  service: string;
+  reference: string;
+  format: 'online' | 'in_person';
+}
+export interface Agenda { zone: string; hours: Schedule['hours']; items: AgendaItem[] }
+
 export type StaffIdentity = { kind: 'staff'; id: string; role: 'owner' | 'instructor' };
 export interface AcceptedIntake { serviceId: string; intakeId: string; receiptToken?: string }
 export interface IntakeProps {

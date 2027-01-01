@@ -300,6 +300,31 @@ export class Booking<P> {
     }
   }
 
+  /** Appointments that hold a time in the range, for the staff calendar. Cancelled and expired ones are left out. */
+  async staffAgenda(principal: P, range: Interval) {
+    await requireAccess(this.deps.access, principal, 'staff:list');
+    if (range.end <= range.start || range.end - range.start > 31 * day) throw new BookingError(422, 'invalid_availability_range');
+    const { zone, hours } = await getSchedule(this.store);
+    const booked = await this.store.find('sessions', {
+      status: { $in: ['awaiting_payment', 'confirmation_pending', 'confirmed', 'unavailable'] },
+      start: { $lt: range.end }, end: { $gt: range.start },
+    });
+    const items = [];
+    for (const purchaseId of new Set(booked.map(session => session.purchaseId))) {
+      const purchase = await this.store.get('purchases', purchaseId);
+      if (!purchase || !await this.deps.access.allows(principal, 'staff:read', purchaseTarget(purchase))) continue;
+      const row = await this.staffRow(principal, purchase);
+      const review = row.status === 'to_verify' || row.status === 'needs_resolution' ? row.status : undefined;
+      for (const { sessionId, start, end, status } of row.sessions) {
+        if (status === 'cancelled' || status === 'expired' ||
+          Date.parse(start) >= range.end || Date.parse(end) <= range.start) continue;
+        items.push({ sessionId, purchaseId, start, end, status: review ?? status, service: row.service.name,
+          reference: row.reference, format: row.format });
+      }
+    }
+    return { zone, hours, items: items.sort((a, b) => a.start.localeCompare(b.start)) };
+  }
+
   private async verificationQueue(principal: P, after?: string) {
     const cursor = after ? /^(\d+):(.+)$/.exec(after) : null;
     if (after && (!cursor || !Number.isSafeInteger(Number(cursor[1])))) {

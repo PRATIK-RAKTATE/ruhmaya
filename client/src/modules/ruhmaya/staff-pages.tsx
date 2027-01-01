@@ -1,3 +1,4 @@
+import { StaffCalendar } from '../booking/StaffCalendar.js';
 import { GoogleAccountLink } from './GoogleAccountLink.js';
 import { useEffect, useId, useState } from 'react';
 import { api, ApiError } from './api.js';
@@ -51,61 +52,29 @@ export function SignInPage({ search }: PageProps) {
   </div>;
 }
 
-const ownerTools: { title: string; tools: { href: string; label: string; hint: string; optional?: boolean }[] }[] = [
-  { title: 'Day to day', tools: [
-    { href: paths.ownerBookings, label: 'Bookings', hint: 'See appointments and review payment receipts.', optional: true },
-    { href: paths.ownerIntakes, label: 'Onboarding Forms', hint: 'Read what clients have told you before a session.' },
-    { href: paths.ownerEnquiries, label: 'Enquiries', hint: 'Read messages from the website.' }
-  ] },
-  { title: 'Set up', tools: [
-    { href: paths.ownerSchedule, label: 'Schedule', hint: 'Set your working hours and booking window.', optional: true },
-    { href: paths.ownerServices, label: 'Services', hint: 'Edit session descriptions and prices.' },
-    { href: paths.ownerPaymentSettings, label: 'Payment settings', hint: 'Update UPI details, QR code and address.' },
-    { href: paths.brainer, label: 'Brainer console', hint: 'Manage the AI assistant.' }
-  ] }
+const ownerTools: { href: string; label: string; hint: string }[] = [
+  { href: paths.ownerBookings, label: 'Bookings', hint: 'See appointments and review payment receipts.' },
+  { href: paths.ownerIntakes, label: 'Onboarding Forms', hint: 'Read what clients have told you before a session.' },
+  { href: paths.ownerEnquiries, label: 'Enquiries', hint: 'Read messages from the website.' }
 ];
 
 export function StaffPage() {
   const { staff } = useSessions();
-  const navigation = useNavigation();
-  const [error, setError] = useState<string>();
   if (staff.status !== 'ready') return null;
-  return <Page title="Staff workspace" intro="Choose what you want to work on.">
-    <div className="rm-stack">
-      {staff.account.role === 'instructor' && <GoogleAccountLink audience="owner"/>}
-      {staff.account.role === 'owner' && ownerTools.map(group => <section key={group.title} className="rm-tool-group">
-        <h2>{group.title}</h2>
-        <ul className="rm-tools">
-          {group.tools.filter(tool => !tool.optional || navigation.available(tool.href)).map(tool => <li key={tool.href}>
-            <Link href={tool.href} className="rm-tool"><strong>{tool.label}</strong><span>{tool.hint}</span></Link>
-          </li>)}
-        </ul>
-      </section>)}
-      {staff.account.role === 'instructor' && navigation.available(paths.ownerBookings) && <Panel title="Appointments">
-        <ActionLink href={paths.ownerBookings}>View bookings</ActionLink>
-      </Panel>}
-      <Panel title="Open client history">
-        <p className="rm-lookup-intro">See a client’s past sessions and records. {navigation.available(paths.ownerBookings) && <>Don’t have the reference? Open one of their <Link href={paths.ownerBookings}>bookings</Link> and choose “Client history”.</>}</p>
-        <form className="rm-form" onSubmit={event => {
-          event.preventDefault();
-          const value = String(new FormData(event.currentTarget).get('clientId')).trim();
-          if (!clientIdPattern.test(value)) {
-            setError('Enter the client reference from the authorised record.');
-            event.currentTarget.querySelector('input')?.focus();
-            return;
-          }
-          navigation.navigate(paths.staffHistory(value.toLowerCase()));
-        }}>
-          <Field label="Client reference" error={error}>
-            {props => <div className="rm-lookup-row">
-              <input {...props} name="clientId" required maxLength={36} autoComplete="off" spellCheck={false} placeholder="Paste the client reference"/>
-              <Action type="submit">Open history</Action>
-            </div>}
-          </Field>
-        </form>
-      </Panel>
-    </div>
-  </Page>;
+  const owner = staff.account.role === 'owner';
+  return <StaffCalendar owner={owner}>
+    {owner ? <section className="rm-tool-group">
+      <h2>Day to day</h2>
+      <ul className="rm-tools">
+        {ownerTools.map(tool => <li key={tool.href}>
+          <Link href={tool.href} className="rm-tool"><strong>{tool.label}</strong><span>{tool.hint}</span></Link>
+        </li>)}
+      </ul>
+    </section> : <>
+      <Panel title="Appointments"><ActionLink href={paths.ownerBookings}>View bookings</ActionLink></Panel>
+      <GoogleAccountLink audience="owner"/>
+    </>}
+  </StaffCalendar>;
 }
 
 function parseRupees(value: string) {
