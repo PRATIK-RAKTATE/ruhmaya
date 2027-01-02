@@ -26,6 +26,11 @@ export function MeetLink({ url }: { url?: string }) {
   return safeUrl ? <a className="rm-action rm-action--secondary" href={safeUrl} target="_blank" rel="noreferrer">Join Google Meet</a> : null;
 }
 
+/** The place of an in-person session. Shows nothing for an online session, which has no address. */
+export function SessionAddress({ address }: { address?: string }) {
+  return address ? <dl className="booking-address"><dt>Session address</dt><dd>{address}</dd></dl> : null;
+}
+
 export function ReadFeedback({ loading, error, retry, label }: { loading: boolean; error?: string; retry: () => void; label: string }) {
   if (error) return <div className="booking-stack"><Banner error={error}/><div><Action tone="secondary" onClick={retry}>Try again</Action></div></div>;
   return loading ? <p role="status">Loading {label}…</p> : null;

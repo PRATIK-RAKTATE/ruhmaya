@@ -5,7 +5,7 @@ import { paths } from '../ruhmaya/routes.js';
 import { Action, ActionLink } from '../ruhmaya/ui.js';
 import type { NextAction, PurchaseResult } from './contracts.js';
 import { bookingPaths, clientApi, errorMessage, money, useBookingRefresh, useRead } from './support.js';
-import { BookingSurface, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
+import { BookingSurface, PageHeading, ReadFeedback, SessionAddress, Status, TimeRange } from './ui.js';
 
 const stages: Record<NextAction, { label: string; detail: string; action: string }> = {
   checkout: { label: 'Payment needed', detail: 'Pay and upload your receipt to continue.', action: 'Pay now' },
@@ -50,6 +50,7 @@ export function MyBookings() {
           <ol className="booking-my-sessions">{item.sessions.map(session => <li key={session.sessionId}>
             <TimeRange {...session}/> <Status value={session.status}/>
           </li>)}</ol>
+          <SessionAddress address={item.inPersonAddress}/>
           <div className="booking-actions"><ActionLink href={bookingPaths.result(item.bookingNumber)}>{stage.action}</ActionLink></div>
         </article>;
       })}

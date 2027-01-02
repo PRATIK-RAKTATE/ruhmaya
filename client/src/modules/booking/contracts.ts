@@ -45,6 +45,9 @@ export interface PurchaseResult {
   purchaseId: string;
   bookingNumber: string;
   service: { id: string; name: string; sessionCount: number };
+  format: 'online' | 'in_person';
+  /** Set for in-person bookings that still have a session to attend. */
+  inPersonAddress?: string;
   payment: Amount & { status: PaymentStatus; refundedMinor: number; rejectionReason?: string };
   sessions: Appointment[];
   expiresAt: string;
@@ -54,7 +57,7 @@ export const staffListStatuses = ['to_verify', 'awaiting_payment', 'confirmed', 
 export type StaffListStatus = typeof staffListStatuses[number];
 export interface BookingPage {
   items: (PurchaseResult & {
-    attention: string[]; status?: StaffListStatus; reference?: string; format?: 'online' | 'in_person'; receiptUploadedAt?: string;
+    attention: string[]; status?: StaffListStatus; reference?: string; receiptUploadedAt?: string;
   })[];
   next?: string;
 }
@@ -76,6 +79,8 @@ export interface StaffPurchase {
   purchaseId: string;
   bookingNumber: string;
   service: { id: string; name: string; sessionCount: number };
+  format: 'online' | 'in_person';
+  inPersonAddress?: string;
   clientId?: string;
   clientNumber?: string;
   instructorId?: string;

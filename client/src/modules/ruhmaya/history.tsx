@@ -16,7 +16,7 @@ type Preference = {
     { kind: 'ai'; workflowId: string; inferenceId: string };
 };
 type Session = {
-  sessionId: string; purchaseId: string; bookingNumber?: string; serviceId: string; startsAt: string | null; timeZone: string | null; status: string;
+  sessionId: string; purchaseId: string; bookingNumber?: string; serviceId: string; startsAt: string | null; timeZone: string | null; status: string; inPersonAddress?: string;
   summary: { summaryId: string; status: string; keyPoints: string[]; nextSteps: string[]; updatedAt: number } | null;
   sharedNextSteps?: string[]; pendingNextSteps: { followUpId: string; status: string; nextStep: string }[];
   recordings: { recordingId: string; status: string }[];
@@ -49,9 +49,11 @@ function Appointments({ history, audience }: { history: History; audience: 'owne
       const number = sessions[0].bookingNumber ?? purchaseId;
       const booking = audience === 'owner' ? paths.ownerBooking(number) : paths.bookingResult(number);
       const payments = history.payments.filter(payment => payment.purchaseId === purchaseId);
+      const address = sessions.find(session => session.inPersonAddress)?.inPersonAddress;
       return <Panel key={purchaseId} title={formatStatus(sessions[0].serviceId) + ' · ' + sessions.length + (sessions.length === 1 ? ' session' : ' sessions')}
         actions={navigation.available(booking) && <ActionLink href={booking} tone="secondary">Open booking</ActionLink>}>
         <p className="rm-muted">Booking {number}</p>
+        {address && <Facts items={[['Session address', address]]}/>}
         <ol className="rm-session-list">{sessions.map((session, index) => {
           const tools = paths.sessionTools(session.sessionId);
           return <li key={session.sessionId} className="rm-stack">

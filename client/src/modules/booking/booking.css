@@ -60,6 +60,9 @@
 .booking-service { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; }
 .booking-service[data-selected="true"] { background: var(--booking-tint); border-color: #be9e62; }
 .booking-selected { color: #694815; font-size: .85rem; font-weight: 650; }
+.booking-address { margin: 0; padding: 12px 14px; border-left: 3px solid var(--booking-gold); border-radius: 10px; background: var(--booking-tint); }
+.booking-address dt { color: var(--muted); font-size: .8rem; }
+.booking-address dd { margin: 3px 0 0; font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
 .booking-date-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; }
 .booking-days, .booking-slot-grid { display: grid; gap: 7px; }
 .booking-days { grid-template-columns: repeat(7, minmax(0, 1fr)); }

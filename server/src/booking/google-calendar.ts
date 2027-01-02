@@ -331,6 +331,7 @@ export function createGoogleCalendar(options: GoogleCalendarOptions): Calendar {
         summary: input.serviceName, visibility: 'private', transparency: 'opaque', status: 'confirmed',
         start: { dateTime: new Date(input.start).toISOString(), timeZone: input.zone },
         end: { dateTime: new Date(input.end).toISOString(), timeZone: input.zone },
+        ...(input.location && { location: input.location }),
         extendedProperties: { private: { ruhmayaSessionId: input.sessionId, bookingRevision: String(input.revision) } },
       };
       const conferenceData = input.online ? {

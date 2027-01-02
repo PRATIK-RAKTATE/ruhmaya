@@ -183,6 +183,8 @@ export type CalendarInput = Interval & {
   zone: string;
   serviceName: string;
   online: boolean;
+  /** Where an in-person session takes place. */
+  location?: string;
   revision: number;
 };
 export type CalendarResult =
@@ -377,7 +379,7 @@ export type BookingPolicy = {
   }): boolean;
   /** The configured sender is owned by MailProvider. Return approved recipients and copy. */
   notices?(notice: Notice): readonly { recipientKey: string; draft: Draft }[] | Promise<readonly { recipientKey: string; draft: Draft }[]>;
-  paymentNotice?(notice: PaymentNotice): Pick<Draft, 'subject' | 'text' | 'html'>;
+  paymentNotice?(notice: PaymentNotice): Pick<Draft, 'subject' | 'text' | 'html'> | Promise<Pick<Draft, 'subject' | 'text' | 'html'>>;
 };
 
 export type BookingDependencies<P> = {
@@ -418,6 +420,11 @@ export const purchaseTarget = (purchase: Purchase, sessionId?: string): Target =
   clientId: purchase.buyer.clientId,
   serviceId: purchase.service.id,
 });
+
+/** The owner's current address for in-person sessions. Read it when it is needed, so that an edit applies at once. */
+export async function inPersonAddress(service: Service, paymentSettings: BookingDependencies<never>['paymentSettings']) {
+  return service.online ? undefined : (await paymentSettings?.())?.inPersonAddress?.trim() || undefined;
+}
 
 export async function isOnboardingFormPending<P>(purchase: Purchase, access: Access<P>) {
   if (!purchase.service.requiresIntake || purchase.intakeId) return false;

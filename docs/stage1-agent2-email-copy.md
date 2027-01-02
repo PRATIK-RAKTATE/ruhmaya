@@ -201,37 +201,9 @@ Address: 12 Garden Road, Bengaluru
 
 Team RUHMAYA
 
-## 2-hour session flow · Client
+## 2-hour reminder · Client
 
 **Subject** Reminder: your RUHMAYA session starts in 2 hours
-
-Flow of our Ruhmaya 45min Session
-
-5 mins Greeting, Prayer and our policies
-
-Your Story – 15 Minutes
-This is the clients time to speak
-We encourage you to share what has been bothering you the most, what you have been experiencing emotionally and what you would like to work on.
-Wherever possible, share real-life examples or incidents that will help us understand your experiences better.
-Remember, there is no right or wrong way to express yourself.
-
-Understanding & Working Together – 15 Minutes
-This is an interactive, two-way conversation.
-Together, we try to identify recurring patterns, understand possible emotional triggers and connect your experiences with relevant Ruhmaya concepts.
-Based on our discussion, we identify an area to work on and set a simple, practical exercise for you to practise between sessions.
-
-Relaxation & Visualisation – 10 Minutes
-We conclude with a guided visualisation meditation designed to help you slow down, release some of the tension you may be carrying and reconnect with a calmer state of mind.
-This is your time to pause, breathe and reconnect with yourself.
-
-A Little Reminder Before We Begin
-•You don’t have to come with all the answers.
-•You don’t have to pretend to be strong.
-•You don’t have to figure everything out today.
-•Just come as you are.
-
-At Ruhmaya, this is your time, your space and your journey.
-Pause. Breathe. Reconnect.
 
 Clarity
 
@@ -247,37 +219,9 @@ https://meet.google.com/abc-defg-hij
 
 Team RUHMAYA
 
-## 2-hour session flow in person · Client
+## 2-hour reminder in person · Client
 
 **Subject** Reminder: your RUHMAYA session starts in 2 hours
-
-Flow of our Ruhmaya 45min Session
-
-5 mins Greeting, Prayer and our policies
-
-Your Story – 15 Minutes
-This is the clients time to speak
-We encourage you to share what has been bothering you the most, what you have been experiencing emotionally and what you would like to work on.
-Wherever possible, share real-life examples or incidents that will help us understand your experiences better.
-Remember, there is no right or wrong way to express yourself.
-
-Understanding & Working Together – 15 Minutes
-This is an interactive, two-way conversation.
-Together, we try to identify recurring patterns, understand possible emotional triggers and connect your experiences with relevant Ruhmaya concepts.
-Based on our discussion, we identify an area to work on and set a simple, practical exercise for you to practise between sessions.
-
-Relaxation & Visualisation – 10 Minutes
-We conclude with a guided visualisation meditation designed to help you slow down, release some of the tension you may be carrying and reconnect with a calmer state of mind.
-This is your time to pause, breathe and reconnect with yourself.
-
-A Little Reminder Before We Begin
-•You don’t have to come with all the answers.
-•You don’t have to pretend to be strong.
-•You don’t have to figure everything out today.
-•Just come as you are.
-
-At Ruhmaya, this is your time, your space and your journey.
-Pause. Breathe. Reconnect.
 
 Clarity
 
@@ -345,6 +289,28 @@ Our working hours are Monday to Friday, 12 pm to 5 pm.
 
 Team RUHMAYA
 
+## Receipt received in person · Client
+
+**Subject** We've received your payment receipt
+
+Clarity
+
+In-Person
+
+First session: 4 January 2027 at 10:30 am IST
+
+Address: 12 Garden Road, Bengaluru
+
+Amount: ₹1,200.00
+
+Reference: RM-ABC234
+
+Your payment is under review. Your session will be confirmed in the next 1–2 hours.
+
+Our working hours are Monday to Friday, 12 pm to 5 pm.
+
+Team RUHMAYA
+
 ## New booking to verify · Owner
 
 **Subject** New session booking – 4 January 2027 at 10:30 am IST
@@ -380,5 +346,21 @@ Please upload your receipt again:
 https://ruhmaya.example/booking/pay/RUH0001
 
 Your slot is held until 4 January 2027 at 12:15 pm IST.
+
+Team RUHMAYA
+
+## Payment rejected in person · Client
+
+**Subject** Action needed for your RUHMAYA booking
+
+Reason: The amount on the receipt is different.
+
+Please upload your receipt again:
+
+https://ruhmaya.example/booking/pay/RUH0001
+
+Your slot is held until 4 January 2027 at 12:15 pm IST.
+
+Address: 12 Garden Road, Bengaluru
 
 Team RUHMAYA

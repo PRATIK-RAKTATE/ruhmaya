@@ -353,7 +353,7 @@ test('Calendar handles 412 etag conflict on PATCH, 410 syncToken expiry, and con
           storedEvent = { ...storedEvent, etag: '"v2"' };
           return new Response(null, { status: 412 });
         }
-        assert.equal(new Headers(init?.headers).get('if-match'), '"v2"');
+        assert.equal(new Headers(init?.headers).get('if-match'), storedEvent.etag);
         const body = JSON.parse(String(init?.body));
         storedEvent = { ...storedEvent, ...body, etag: '"v3"' };
         return Response.json(storedEvent);
@@ -383,6 +383,13 @@ test('Calendar handles 412 etag conflict on PATCH, 410 syncToken expiry, and con
   });
   assert.equal(patchCount, 2);
   assert.equal(syncRes.meet, 'pending');
+  assert.equal(storedEvent.location, undefined);
+
+  await cal.sync({
+    sessionId: 'sess-1', eventId: 'evt123456', conferenceRequestId: 'conf-1', start: start + 15 * minute, end: start + 60 * minute,
+    zone: 'Asia/Kolkata', serviceName: 'Clarity', online: false, location: 'RUHMAYA Studio\nPune', revision: 3,
+  });
+  assert.equal(storedEvent.location, 'RUHMAYA Studio\nPune');
 
   // Concurrent duplicate purchase create with same requestKey is idempotent, while different payload rejects.
   const store = memoryStore();

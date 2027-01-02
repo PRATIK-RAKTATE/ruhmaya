@@ -151,6 +151,67 @@ test('online confirmation has the Meet link and no address; in-person has the ad
   assert.ok(online.html?.includes(`<a href="${meet}"`));
 });
 
+test('every in-person email to attend a session has the address on its own lines; online and cancelled emails have none', async () => {
+  const lines = ['RUHMAYA Studio', '2nd Floor, 12 Garden Road', 'Bengaluru 560001'];
+  const multiline = ruhmayaNotices({ origin, ownerEmail, address: async () => lines.join('\n') });
+  const client = async (notice: Notice) => (await multiline.notices(notice))[0].draft;
+  const drafts = (online: boolean) => Promise.all([
+    client({ ...bookingNotice, online }),
+    client({ ...bookingNotice, online, kind: 'rescheduled' }),
+    ...[1440, 120, 60].map(reminderBeforeMinutes => client({ ...bookingNotice, online, kind: 'reminder', reminderBeforeMinutes })),
+    multiline.paymentNotice({ ...receiptNotice, online }),
+    multiline.paymentNotice({ ...rejectedNotice, online }),
+  ]);
+  for (const { subject, text, html } of await drafts(false)) {
+    assert.ok(text.includes('Address: ' + lines.join('\n')), subject);
+    assert.ok(html.includes(lines.join('<br>')), subject);
+    assert.doesNotMatch(text + html, /Google Meet|meet\.google/, subject);
+  }
+  for (const draft of [...await drafts(true), await client({ ...bookingNotice, online: false, kind: 'cancelled' })]) {
+    assert.doesNotMatch(draft.text + draft.html, /Address|Garden Road/, draft.subject);
+  }
+  const [{ draft }] = await ruhmayaNotices({ origin, ownerEmail }).notices({ ...bookingNotice, online: false });
+  assert.doesNotMatch(draft.text + draft.html, /Address/);
+});
+
+test('a waiting in-person reminder is sent with the address the owner has now', async () => {
+  const f = await emailFixture();
+  let current = 'Old studio, Pune';
+  Object.assign(f.dependencies.policy, ruhmayaNotices({ origin, ownerEmail, address: async () => current }));
+  const catalogue = f.dependencies.catalogue;
+  f.dependencies.catalogue = async id => {
+    const service = await catalogue(id);
+    return service && { ...service, online: false };
+  };
+  const { sessions: [{ sessionId }] } = await confirm(f, 2 * 1440);
+  assert.ok((await reminders(f, sessionId)).every(mail => mail.text.includes(current)));
+  await f.email.runDue();
+  const previous = current;
+  current = 'New studio, Mumbai';
+  for (const before of [1440, 120]) {
+    f.setClock(start - before * minute);
+    await f.email.runDue();
+    const mail = (await reminders(f, sessionId)).find(item => item.booking?.reminderBeforeMinutes === before)!;
+    assert.equal(mail.status, 'accepted');
+    const sent = f.sent.get(mail._id)!;
+    assert.ok(sent.text.includes(current) && sent.html?.includes(current));
+    assert.ok(!(sent.text + sent.html).includes(previous));
+    assert.match(sent.subject, before === 1440 ? /tomorrow/ : /in 2 hours/);
+  }
+});
+
+test('a reminder queued with earlier wording is sent with the current wording', async () => {
+  const f = await emailFixture();
+  const { sessions: [{ sessionId }] } = await confirm(f, 2 * 1440);
+  const queued = (await reminders(f, sessionId)).find(mail => mail.booking?.reminderBeforeMinutes === 120)!;
+  await f.store.transaction(data => data.put('email', { ...queued, text: 'Earlier wording', html: '<p>Earlier wording</p>' }));
+  f.setClock(start - 120 * minute);
+  await f.email.runDue();
+  await f.email.runDue();
+  const sent = f.sent.get(queued._id)!;
+  assert.deepEqual([sent.subject, sent.text, sent.html], [queued.subject, queued.text, queued.html]);
+});
+
 test('confirmation goes to the client and a copy to the owner; reminders go to the client only', async () => {
   const f = await emailFixture();
   const { sessions: [{ sessionId }] } = await confirm(f, 2 * 1440);
@@ -216,12 +277,12 @@ test('pending onboarding form adds the form link to confirmation and reminders',
   assert.ok(!draft.text.includes(onboardingPrompt));
 });
 
-test('receipt received email shows the working hours line only outside Mon–Fri 12–5 pm IST', () => {
+test('receipt received email shows the working hours line only outside Mon–Fri 12–5 pm IST', async () => {
   for (const [uploadedAt, outside] of [
     ['2027-01-01T06:29:59Z', true], ['2027-01-01T06:30:00Z', false], ['2027-01-01T11:29:59Z', false],
     ['2027-01-01T11:30:00Z', true], ['2027-01-02T07:00:00Z', true], ['2027-01-04T07:00:00Z', false],
   ] as const) {
-    const draft = templates.paymentNotice({ ...receiptNotice, uploadedAt: Date.parse(uploadedAt) });
+    const draft = await templates.paymentNotice({ ...receiptNotice, uploadedAt: Date.parse(uploadedAt) });
     assert.equal(draft.text.includes(workingHours), outside, uploadedAt);
     assert.match(draft.text, /Your payment is under review\. Your session will be confirmed in the next 1–2 hours\./);
   }
@@ -330,8 +391,9 @@ test('visitor and owner input cannot add markup or links to an email', async () 
     ...(await unsafe.notices({ ...bookingNotice, serviceName: hostile, programme: hostile, bookingNumber: hostile, visitorEmail: hostile,
       online: false, onboardingFormPending: true })).map(({ draft }) => draft),
     ...(await unsafe.notices({ ...bookingNotice, joinUrl: 'https://meet.google.com/"><script>alert(1)</script>' })).map(({ draft }) => draft),
-    unsafe.paymentNotice({ ...verifyNotice, serviceName: hostile, visitorEmail: hostile, bookingNumber: hostile }),
-    unsafe.paymentNotice({ ...paymentDetails, kind: 'payment_rejected', reason: hostile, heldUntil: start, bookingNumber: hostile }),
+    await unsafe.paymentNotice({ ...verifyNotice, serviceName: hostile, visitorEmail: hostile, bookingNumber: hostile }),
+    await unsafe.paymentNotice({ ...receiptNotice, online: false }),
+    await unsafe.paymentNotice({ ...paymentDetails, online: false, kind: 'payment_rejected', reason: hostile, heldUntil: start, bookingNumber: hostile }),
   ];
   for (const { html = '' } of drafts) {
     assert.equal(html.match(/<img/g)?.length, 1);
@@ -351,8 +413,8 @@ async function reviewDrafts() {
     ['Cancelled session', { ...bookingNotice, kind: 'cancelled', joinUrl: undefined }],
     ['24-hour reminder with onboarding', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 1440, onboardingFormPending: true }],
     ['1-hour reminder in person', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 60, online: false }],
-    ['2-hour session flow', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120 }],
-    ['2-hour session flow in person', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120, online: false, joinUrl: undefined }],
+    ['2-hour reminder', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120 }],
+    ['2-hour reminder in person', { ...bookingNotice, kind: 'reminder', reminderBeforeMinutes: 120, online: false, joinUrl: undefined }],
     ['Meet link now available', { ...bookingNotice, kind: 'meet_ready' }],
   ] satisfies readonly [string, Notice][];
   const drafts: [string, Pick<Draft, 'subject' | 'text' | 'html'>][] = [];
@@ -362,9 +424,11 @@ async function reviewDrafts() {
     }
   }
   drafts.push(
-    ['Receipt received · Client', templates.paymentNotice(receiptNotice)],
-    ['New booking to verify · Owner', templates.paymentNotice(verifyNotice)],
-    ['Payment rejected · Client', templates.paymentNotice(rejectedNotice)],
+    ['Receipt received · Client', await templates.paymentNotice(receiptNotice)],
+    ['Receipt received in person · Client', await templates.paymentNotice({ ...receiptNotice, online: false })],
+    ['New booking to verify · Owner', await templates.paymentNotice(verifyNotice)],
+    ['Payment rejected · Client', await templates.paymentNotice(rejectedNotice)],
+    ['Payment rejected in person · Client', await templates.paymentNotice({ ...rejectedNotice, online: false })],
   );
   return drafts;
 }

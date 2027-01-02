@@ -61,8 +61,9 @@ export class BusinessSettingsStore {
   async publicSettings() {
     const { upiId, payeeName, qrFileId, inPersonAddress } = await this.businessSettings();
     const inPersonAvailable = Boolean(inPersonAddress);
-    if (!upiId || !payeeName || !qrFileId) return { available: false, inPersonAvailable };
-    return { available: true, upiId, payeeName, qrUrl: paymentQrUrl, inPersonAvailable };
+    const inPerson = { inPersonAvailable, ...(inPersonAddress && { inPersonAddress }) };
+    if (!upiId || !payeeName || !qrFileId) return { available: false, ...inPerson };
+    return { available: true, upiId, payeeName, qrUrl: paymentQrUrl, ...inPerson };
   }
 
   async staffSettings(principal: Principal) {

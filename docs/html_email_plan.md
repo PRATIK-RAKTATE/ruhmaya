@@ -17,7 +17,7 @@ Every RUHMAYA email has an HTML version in the homepage style that is easy to re
 | Session confirmed | Client and owner | Yes |
 | Google Meet link | Client and owner | Yes, when the link was not ready at confirmation |
 | 24-hour reminder, with preparation steps | Client | Yes |
-| 2-hour reminder, with the session flow | Client | Yes |
+| 2-hour reminder | Client | Yes |
 | Session will not take place | Client and owner | Yes, when the owner cancels |
 | Session has moved | Client and owner | No, rescheduling is off |
 | Form and enquiry notices, follow-ups | – | No. They have no wording in the code yet, so there is nothing to design. |
@@ -28,7 +28,6 @@ Every RUHMAYA email has an HTML version in the homepage style that is easy to re
 - **Size:** body text is 19px, about 20% above the usual 16px. Headings are 34px, or 28px on a phone.
 - **Fonts:** Georgia and Arial. Web fonts do not load in most mail apps.
 - **Wording:** unchanged, apart from that date. The HTML adds short labels (Session, Format, Date and time) and button names.
-- **2-hour reminder:** the HTML shows the session details and the Meet button before the long session flow. The plain text keeps its order.
 - **Dark mode:** the email asks for light colours. The logo has its own white background, so it stays readable in apps that darken the email anyway.
 
 ## How it works

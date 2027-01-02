@@ -230,7 +230,7 @@ function PaymentSettingsEditor({ initial }: { initial: PaymentSettings }) {
           {props => <input {...props} maxLength={100} disabled={details.pending} value={payeeName}
             onChange={event => { setPayeeName(event.target.value); setSaved(undefined); }}/>}
         </Field>
-        <Field label="In-person session address" hint="Sent to clients in their confirmation and reminder emails." error={issue(details.error, 'inPersonAddress')}>
+        <Field label="In-person session address" hint="Shown to everyone on the booking page of in-person sessions, and to clients on their payment and booking pages and in their emails." error={issue(details.error, 'inPersonAddress')}>
           {props => <textarea {...props} rows={3} maxLength={500} disabled={details.pending} value={address}
             onChange={event => { setAddress(event.target.value); setSaved(undefined); }}/>}
         </Field>

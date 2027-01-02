@@ -317,6 +317,7 @@ test('clarity in person has an address and no meet link', async t => {
   assert.equal(detail.sessions[0].calendar.conferenceRequestId, undefined);
   assert.equal(f.calendarCalls.length, 1);
   assert.equal(f.calendarCalls[0].online, false);
+  assert.equal(f.calendarCalls[0].location, address);
   assert([...notices, ...reminders].every(notice => notice.text.includes(address) && !/meet\.google\.com|Google Meet/.test(notice.text)));
 });
 

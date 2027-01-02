@@ -105,12 +105,13 @@ function accessAdapter(host: FeatureServices, options: RuhmayaBookingOptions): A
   };
 }
 
-function historySources(store: BookingStore): HistorySources {
+function historySources(store: BookingStore, address: () => Promise<string | undefined>): HistorySources {
   return {
     async bookings(clientId) {
       const sessions = await store.find('sessions', { clientId });
       const purchases = await store.find('purchases', { 'buyer.clientId': clientId });
       const byId = new Map(purchases.map(purchase => [purchase._id, purchase]));
+      const inPersonAddress = purchases.some(purchase => !purchase.service.online) ? await address() : undefined;
       return sessions.flatMap(session => {
         const purchase = byId.get(session.purchaseId);
         const service = purchase && offerOf(purchase.service.id);
@@ -118,6 +119,7 @@ function historySources(store: BookingStore): HistorySources {
         return [{
           clientId, sessionId: session._id, purchaseId: session.purchaseId, bookingNumber: bookingNumber(purchase), serviceId: service,
           startsAt: new Date(session.start).toISOString(), timeZone: session.zone, status: session.status,
+          ...(!purchase.service.online && !['cancelled', 'expired'].includes(session.status) && { inPersonAddress }),
         }];
       });
     },
@@ -172,10 +174,8 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
   }
   let nudge = () => {};
   const paymentSettings = host.businessSettings ?? options.paymentSettings;
-  const defaults = ruhmayaNotices({
-    origin, ownerEmail: options.policy.ownerEmail ?? '',
-    address: async () => (await paymentSettings?.())?.inPersonAddress,
-  });
+  const address = async () => (await paymentSettings?.())?.inPersonAddress;
+  const defaults = ruhmayaNotices({ origin, ownerEmail: options.policy.ownerEmail ?? '', address });
   const operations = createBooking<Caller>(store, {
     files: host.files?.payments,
     ...options,
@@ -219,7 +219,7 @@ export async function createRuhmayaBookingFeature(host: FeatureServices, options
       record: (kind, submissionId, programme) =>
         operations.notifications.submission(kind, submissionId, programme && programmeNames[programme]),
     },
-    history: historySources(store),
+    history: historySources(store, address),
     close: worker === false ? undefined : startBookingWorkers(operations, {
       ...worker,
       bindNudge: fn => {

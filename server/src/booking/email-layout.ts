@@ -7,8 +7,8 @@
 type Fact = { label: string; value: string; text?: string };
 /** A link, shown as a button. `showUrl` also prints the address, for links people copy to another device. */
 type Action = { lead: string; button: string; url: URL; showUrl?: boolean };
-/** Longer fixed copy. Blank lines separate its sections; with `titled`, the first line of each is a heading. */
-type Copy = { copy: string; titled?: boolean };
+/** Longer fixed copy. Blank lines separate its sections. */
+type Copy = { copy: string };
 /** A one-time code, and the sentence that carries it in plain text. */
 type Code = { code: string; text: string };
 export type Block = string | Fact | Action | Copy | Code;
@@ -22,8 +22,6 @@ export type EmailContent = {
   preview: string;
   blocks: readonly Block[];
   signOff?: string;
-  /** Show these blocks in another order in the HTML. */
-  htmlBlocks?: readonly Block[];
 };
 
 /**
@@ -41,9 +39,9 @@ const wrap = 'overflow-wrap:anywhere;word-break:break-word';
 const body = `font-family:${sans};font-size:19px;line-height:30px;color:${color.slate};${wrap}`;
 const table = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"';
 
-export function renderEmail(origin: string, { subject, heading, accent, preview, blocks, signOff, htmlBlocks }: EmailContent) {
+export function renderEmail(origin: string, { subject, heading, accent, preview, blocks, signOff }: EmailContent) {
   const text = [...blocks.map(blockText), ...(signOff ? [signOff] : [])].join('\n\n');
-  return { subject, text, html: document(origin, heading, accent, preview, htmlBlocks ?? blocks, signOff) };
+  return { subject, text, html: document(origin, heading, accent, preview, blocks, signOff) };
 }
 
 function blockText(block: Block) {
@@ -132,19 +130,13 @@ function codeHtml(code: string) {
   return `${table} bgcolor="${color.tint}" style="margin:0 0 26px;background-color:${color.tint};border:1px solid ${color.goldDeep}"><tr><td align="center" style="padding:22px 6px 22px 12px;font-family:${sans};font-size:42px;line-height:50px;font-weight:bold;letter-spacing:6px;color:${color.navy}">${escapeHtml(code)}</td></tr></table>`;
 }
 
-function copyHtml({ copy, titled }: Copy) {
-  return copy.split('\n\n').map((section, index) => {
-    const lines = section.split('\n');
-    const title = titled ? lines.shift() : undefined;
-    const size = index ? 'font-size:22px;line-height:30px' : 'font-size:26px;line-height:34px';
-    return (title ? `<h2 style="margin:${index ? 30 : 10}px 0 10px;font-family:${serif};${size};font-weight:normal;color:${color.navy}">${escapeHtml(title)}</h2>` : '') +
-      lines.map(copyLine).join('');
-  }).join('\n') + '<div style="height:14px;font-size:0;line-height:14px">&nbsp;</div>';
+function copyHtml({ copy }: Copy) {
+  return copy.split('\n\n').map(section => section.split('\n').map(copyLine).join('')).join('\n') + '<div style="height:14px;font-size:0;line-height:14px">&nbsp;</div>';
 }
 
-/** "1. text" and "•text" become list rows, so that wrapped lines stay clear of the marker. */
+/** "1. text" becomes a list row, so that wrapped lines stay clear of the marker. */
 function copyLine(line: string) {
-  const [, marker, text] = /^(\d+\.|•)\s*(.+)$/.exec(line) ?? [];
+  const [, marker, text] = /^(\d+\.)\s*(.+)$/.exec(line) ?? [];
   if (!marker) return `<p style="margin:0 0 12px;${body}">${escapeHtml(line)}</p>`;
   return `${table}><tr><td width="32" valign="top" style="width:32px;padding:0 0 10px;${body};color:${color.goldText};font-weight:bold">${marker}</td>` +
     `<td valign="top" style="padding:0 0 10px;${body}">${escapeHtml(text)}</td></tr></table>`;

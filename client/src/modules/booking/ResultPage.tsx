@@ -9,7 +9,7 @@ import {
   bookingPaths, clientApi, encoded, errorMessage, invalidateBookingReads, money, safeHttps,
   sessionAnchor, useBookingRefresh, useCommand, useRead,
 } from './support.js';
-import { Banner, BookingSurface, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
+import { Banner, BookingSurface, MeetLink, PageHeading, ReadFeedback, SessionAddress, Status, TimeRange } from './ui.js';
 
 const checkoutActions: Partial<Record<NextAction, string>> = {
   checkout: 'Open secure checkout', resume_checkout: 'Resume checkout', retry_payment: 'Retry payment',
@@ -96,6 +96,7 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
             }}/>
           </section>}
         <h2>Appointments</h2>
+        <SessionAddress address={result.inPersonAddress}/>
         {result.sessions.map((session, index) =>
           <ResultSession key={session.sessionId + ':' + session.start + ':' + session.status} session={session}
             index={index} result={result} request={request} onChanged={changed} onRefresh={refresh}/>)}
@@ -104,6 +105,8 @@ function PurchaseResultView({ purchaseId, integration, signIn }: {
         <h2>Payment</h2>
         <div><Status value={result.payment.status}/></div>
         <div className="booking-total"><span>Total</span><strong>{money(result.payment.amountMinor, result.payment.currency)}</strong></div>
+        {/* On a phone the payment card is far below the appointments, so the address is repeated until the payment is verified. */}
+        {!paid && <SessionAddress address={result.inPersonAddress}/>}
         {result.payment.refundedMinor > 0 && <p>Refunded · <strong>{money(result.payment.refundedMinor, result.payment.currency)}</strong></p>}
         {result.nextAction === 'awaiting_verification' && <div role="status" className="booking-proof-notice">
           <strong>Payment proof received</strong>
@@ -241,6 +244,7 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
   const [meetingError, setMeetingError] = useState<unknown>();
   const command = useCommand();
   const active = session.status === 'confirmed';
+  const online = result.format === 'online';
   const anchor = sessionAnchor(session.sessionId);
   const node = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -252,13 +256,13 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
     <p><TimeRange {...session}/></p>
     <dl className="booking-facts">
       <div><dt>Calendar event</dt><dd><Status value={session.eventStatus}/></dd></div>
-      <div><dt>Google Meet</dt><dd><Status value={meeting?.meetStatus ?? session.meetStatus}/></dd></div>
+      {online && <div><dt>Google Meet</dt><dd><Status value={meeting?.meetStatus ?? session.meetStatus}/></dd></div>}
       {session.email && <>
         <div><dt>Appointment email</dt><dd><Status value={session.email.appointmentNotice}/></dd></div>
-        <div><dt>Joining email</dt><dd><Status value={session.email.joiningInstructions}/></dd></div>
+        {online && <div><dt>Joining email</dt><dd><Status value={session.email.joiningInstructions}/></dd></div>}
       </>}
     </dl>
-    {active && <div className="booking-actions">
+    {active && online && <div className="booking-actions">
       <MeetLink url={joinUrl}/>
       {(session.meetStatus !== 'not_requested' || session.eventStatus !== 'not_requested') && !safeHttps(joinUrl) &&
         <Action tone="secondary" disabled={command.busy} onClick={() => {
@@ -277,7 +281,7 @@ function ResultSession({ session, index, result, request, onChanged, onRefresh }
           });
         }}>{command.busy ? 'Checking…' : 'Check joining details'}</Action>}
     </div>}
-    {active && (session.eventStatus === 'failed' || (meeting?.meetStatus ?? session.meetStatus) === 'failed') &&
+    {active && online && (session.eventStatus === 'failed' || (meeting?.meetStatus ?? session.meetStatus) === 'failed') &&
       <Banner error="Joining details are temporarily unavailable. Staff have been notified."/>}
     <Banner error={meetingError ? errorMessage(meetingError) : undefined}/>
     <SessionChange session={session} sessionCount={result.service.sessionCount} api={clientApi}

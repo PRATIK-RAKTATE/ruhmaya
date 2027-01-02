@@ -12,7 +12,7 @@ import {
   bookingPaths, encoded, errorMessage, invalidateBookingReads, localTime, money, sessionAnchor, staffApi,
   stateLabel, useBookingRefresh, useCommand, useRead,
 } from './support.js';
-import { Banner, MeetLink, PageHeading, ReadFeedback, Status, TimeRange } from './ui.js';
+import { Banner, MeetLink, PageHeading, ReadFeedback, SessionAddress, Status, TimeRange } from './ui.js';
 import './staff-bookings.css';
 
 async function visiblePage(request: ApiRequest, signal: AbortSignal, status: StaffListStatus, cursor?: string): Promise<BookingPage> {
@@ -103,7 +103,7 @@ function BookingList({ request }: { request: ApiRequest }) {
       {items.map(item => <article className="rm-sb-row" data-review={item.status === 'to_verify'} key={item.purchaseId}>
         <div>
           <h2 className="rm-sb-title">{item.service.name}</h2>
-          <small className="rm-sb-meta">{[item.bookingNumber, item.reference, item.format && (item.format === 'online' ? 'Online' : 'In-Person'),
+          <small className="rm-sb-meta">{[item.bookingNumber, item.reference, item.format === 'online' ? 'Online' : 'In-Person',
             `${item.sessions.length} ${item.sessions.length === 1 ? 'session' : 'sessions'}`, item.sessions[0]?.instructorId].filter(Boolean).join(' · ')}</small>
           {item.status === 'to_verify' && item.receiptUploadedAt && <ReceiptAge uploadedAt={item.receiptUploadedAt} now={now}/>}
         </div>
@@ -197,6 +197,7 @@ function BookingDetail({ purchaseId, integration, request }: {
         <section className="booking-stack">
           <h2>Appointments</h2>
           {purchase.clientNumber && <p>Client {purchase.clientNumber}</p>}
+          <SessionAddress address={purchase.inPersonAddress}/>
           {purchase.clientId && integration.historyPath && <div>
             <a className="rm-action rm-action--secondary" href={integration.historyPath(purchase.clientNumber ?? purchase.clientId)}>Client history</a>
           </div>}
@@ -344,7 +345,7 @@ function StaffSession({ session, number, integration, purchase, request, onChang
       <div className="booking-stack booking-disclosure-body">
         <dl className="booking-facts">
           <div><dt>Calendar event</dt><dd><Status value={session.eventStatus}/></dd></div>
-          <div><dt>Google Meet</dt><dd><Status value={session.meetStatus}/></dd></div>
+          {purchase.format === 'online' && <div><dt>Google Meet</dt><dd><Status value={session.meetStatus}/></dd></div>}
           {calendar.failure && <div><dt>Calendar failure</dt><dd>{stateLabel(calendar.failure)}</dd></div>}
           {calendar.nextCheck !== undefined && <div><dt>Next Calendar check</dt><dd>{localTime(calendar.nextCheck, session.zone)} ({session.zone})</dd></div>}
         </dl>

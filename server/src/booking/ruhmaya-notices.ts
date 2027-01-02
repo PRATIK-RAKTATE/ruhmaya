@@ -1,4 +1,3 @@
-import { sessionFlow } from './session-flow.js';
 import { renderEmail } from './email-layout.js';
 import type { Block, EmailContent } from './email-layout.js';
 import type { Notice, PaymentNotice } from './contracts.js';
@@ -40,6 +39,8 @@ function sessionFacts(serviceName: string, online: boolean) {
 export function ruhmayaNotices(config: { origin: string; ownerEmail: string; address?: () => Promise<string | undefined> }) {
   const render = (content: Omit<EmailContent, 'signOff'>) => renderEmail(config.origin, { ...content, signOff: 'Team RUHMAYA' });
 
+  const sessionAddress = async (online: boolean) => online ? undefined : await config.address?.();
+
   async function notices(notice: Notice) {
     const { kind, online } = notice;
     const when = sessionTime(Date.parse(notice.start));
@@ -72,7 +73,7 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
         if (meet) content.push({ lead: 'Join on Google Meet:', button: 'Join on Google Meet', url: meet, showUrl: true });
         else content.push(meetToFollow);
       } else {
-        const address = await config.address?.();
+        const address = await sessionAddress(online);
         if (address) content.push({ label: 'Address', value: address });
       }
       if (notice.onboardingFormPending && kind !== 'meet_ready') {
@@ -84,14 +85,11 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
       }
     }
 
-    const flow = kind === 'reminder' && notice.reminderBeforeMinutes === 120 ? [{ copy: sessionFlow, titled: true }] : [];
     const preparation = kind === 'reminder' && notice.reminderBeforeMinutes === 1440
       ? [{ copy: preparationReminder(appointmentClock.format(Date.parse(notice.start))) }] : [];
     const email = { subject: subjects[kind], heading: subjects[kind], accent: accents[kind], preview: `${serviceName}, ${when}` };
     const recipients = [{ recipientKey: 'visitor', draft: { to: notice.visitorEmail, ...render({
-      ...email, blocks: [...preparation, ...flow, ...content],
-      // The session flow is long. In the HTML it follows the details, so the Meet button is seen without scrolling past it.
-      htmlBlocks: [...preparation, ...content, ...flow],
+      ...email, blocks: [...preparation, ...content],
     }) } }];
     if (config.ownerEmail && kind !== 'reminder') {
       recipients.push({ recipientKey: 'owner', draft: { to: config.ownerEmail, ...render({
@@ -103,9 +101,10 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
     return recipients;
   }
 
-  function paymentNotice(notice: PaymentNotice) {
+  async function paymentNotice(notice: PaymentNotice) {
     const amount = new Intl.NumberFormat('en-IN', { style: 'currency', currency: notice.currency }).format(notice.amountMinor / 100);
     const details = sessionFacts(notice.serviceName, notice.online);
+    const address = await sessionAddress(notice.online);
     switch (notice.kind) {
       case 'receipt_received': {
         const review = 'Your payment is under review. Your session will be confirmed in the next 1–2 hours.';
@@ -113,8 +112,8 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
           subject: "We've received your payment receipt", heading: "We've received your payment receipt", accent: 'payment receipt',
           preview: review,
           blocks: [
-            ...details, { label: 'First session', value: sessionTime(notice.firstSessionStart) }, { label: 'Amount', value: amount },
-            { label: 'Reference', value: notice.reference }, review,
+            ...details, { label: 'First session', value: sessionTime(notice.firstSessionStart) }, ...(address ? [{ label: 'Address', value: address }] : []),
+            { label: 'Amount', value: amount }, { label: 'Reference', value: notice.reference }, review,
             ...(inWorkingHours(notice.uploadedAt) ? [] : ['Our working hours are Monday to Friday, 12 pm to 5 pm.']),
           ],
         });
@@ -142,6 +141,8 @@ export function ruhmayaNotices(config: { origin: string; ownerEmail: string; add
             { lead: 'Please upload your receipt again:', button: 'Upload your receipt again',
               url: new URL(`/booking/pay/${encodeURIComponent(notice.bookingNumber)}`, config.origin) },
             `Your slot is held until ${sessionTime(notice.heldUntil)}.`,
+            // A paragraph, not a fact: next to the reason in the details card, it would read as the problem.
+            ...(address ? [`Address: ${address}`] : []),
           ],
         });
     }

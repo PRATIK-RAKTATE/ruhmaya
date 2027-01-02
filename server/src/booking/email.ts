@@ -165,24 +165,7 @@ export class Email<P> {
         (!legacy || (legacy.status === 'queued' && legacy.attempts.length === 0)));
       if (!timings.length) return updated;
     }
-    const format = new Intl.DateTimeFormat('en-IN', { timeZone: session.zone, dateStyle: 'long', timeStyle: 'short' });
-    const programmeSessions = [];
-    if (purchase.sessionIds.length > 1) {
-      for (const [index, id] of purchase.sessionIds.entries()) {
-        const item = id === session._id ? session : await data.get('sessions', id);
-        if (item) programmeSessions.push({ number: index + 1, start: new Date(item.start).toISOString(), zone: item.zone, status: item.status });
-      }
-    }
-    const notice: Notice = {
-      kind, serviceName: purchase.service.name, start: new Date(session.start).toISOString(),
-      programme: purchase.service.programme ?? purchase.service.id.replace(/-(online|in-person)$/, ''), online: purchase.service.online,
-      end: new Date(session.end).toISOString(), localStart: format.format(session.start), localEnd: format.format(session.end),
-      zone: session.zone, purchaseId: purchase._id, bookingNumber: bookingNumber(purchase), sessionId: session._id, sessionCount: purchase.sessionIds.length,
-      sessionNumber: purchase.sessionIds.indexOf(session._id) + 1, visitorEmail: purchase.buyer.email,
-      programmeSessions: programmeSessions.length ? programmeSessions : undefined,
-      joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' ? session.calendar.joinUrl : undefined,
-      onboardingFormPending: await isOnboardingFormPending(purchase, this.deps.access).catch(() => false),
-    };
+    const notice = await this.bookingNotice(data, purchase, session, kind);
     const source = { type: 'booking', id: session._id } as const;
     const booking = { purchaseId: purchase._id, sessionId: session._id, revision: session.revision, kind };
     for (const { before, dueAt, legacy } of timings) {
@@ -236,6 +219,40 @@ export class Email<P> {
     return updated;
   }
 
+  private async bookingNotice(data: BookingData, purchase: Purchase, session: Appointment, kind: BookingNoticeKind): Promise<Notice> {
+    const format = new Intl.DateTimeFormat('en-IN', { timeZone: session.zone, dateStyle: 'long', timeStyle: 'short' });
+    const programmeSessions = [];
+    if (purchase.sessionIds.length > 1) {
+      for (const [index, id] of purchase.sessionIds.entries()) {
+        const item = id === session._id ? session : await data.get('sessions', id);
+        if (item) programmeSessions.push({ number: index + 1, start: new Date(item.start).toISOString(), zone: item.zone, status: item.status });
+      }
+    }
+    return {
+      kind, serviceName: purchase.service.name, start: new Date(session.start).toISOString(),
+      programme: purchase.service.programme ?? purchase.service.id.replace(/-(online|in-person)$/, ''), online: purchase.service.online,
+      end: new Date(session.end).toISOString(), localStart: format.format(session.start), localEnd: format.format(session.end),
+      zone: session.zone, purchaseId: purchase._id, bookingNumber: bookingNumber(purchase), sessionId: session._id, sessionCount: purchase.sessionIds.length,
+      sessionNumber: purchase.sessionIds.indexOf(session._id) + 1, visitorEmail: purchase.buyer.email,
+      programmeSessions: programmeSessions.length ? programmeSessions : undefined,
+      joinUrl: session.status === 'confirmed' && session.calendar.meet === 'ready' ? session.calendar.joinUrl : undefined,
+      onboardingFormPending: await isOnboardingFormPending(purchase, this.deps.access).catch(() => false),
+    };
+  }
+
+  /** A reminder waits for days. Render it again when it is due, so that it has the current wording and address. */
+  private async refreshReminder(data: BookingData, item: MailRecord, session: Appointment) {
+    const { notices } = this.deps.policy;
+    const purchase = await data.get('purchases', session.purchaseId);
+    if (!notices || !purchase) return;
+    try {
+      const notice = await this.bookingNotice(data, purchase, session, 'reminder');
+      const rendered = await notices({ ...notice, reminderBeforeMinutes: (session.start - item.dueAt) / minute });
+      const draft = rendered.find(({ recipientKey, draft }) => recipientKey !== 'owner' && draft?.to === item.to)?.draft;
+      if (draft) Object.assign(item, noticeDraftSchema.parse(draft));
+    } catch { /* The queued copy is still a valid reminder. */ }
+  }
+
   async queuePaymentNotice(data: BookingData, purchase: Purchase, attempt: PaymentAttempt, kind: PaymentNoticeKind): Promise<void> {
     const { paymentNotice, ownerEmail } = this.deps.policy;
     const to = kind === 'receipt_to_verify' ? ownerEmail : purchase.buyer.email;
@@ -268,7 +285,7 @@ export class Email<P> {
           notice = { ...booking, kind };
         }
       }
-      message = noticeDraftSchema.parse({ ...paymentNotice(notice), to });
+      message = noticeDraftSchema.parse({ ...await paymentNotice(notice), to });
     } catch {
       await this.recordNoticeFailure(data, id, source, now, now);
       return;
@@ -343,6 +360,8 @@ export class Email<P> {
           await data.put('email', item);
           return;
         }
+        // The provider deduplicates on the ID, so a retry must repeat the content of the first attempt.
+        if (kind === 'reminder' && !item.attempts.length) await this.refreshReminder(data, item, session);
       }
       if (item.status === 'sending') this.failAttempt(item, 'send_outcome_unknown');
       if (item.attempts.length >= maxAttempts) {

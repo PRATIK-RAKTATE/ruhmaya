@@ -9,7 +9,7 @@ import { bookingReturnParam, saveBookingHandoff, takeBookingHandoff } from './si
 import { recheckSlots, serviceAvailabilityPath, SlotPicker } from './SlotPicker.js';
 import type { SelectedSlot } from './SlotPicker.js';
 import { bookingPaths, clientApi, errorMessage, localTime, money, stateLabel, useCommand, useRead } from './support.js';
-import { Banner, BookingSurface, PageHeading, ReadFeedback, TimeRange } from './ui.js';
+import { Banner, BookingSurface, PageHeading, ReadFeedback, SessionAddress, TimeRange } from './ui.js';
 
 export function BookPage({ serviceId, signInReturn, integration = {} }: {
   serviceId?: string; signInReturn?: string; integration?: BookingIntegration;
@@ -195,6 +195,10 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
     });
   }
 
+  const inPerson = service.format === 'in_person';
+  const address = useRead(useCallback(async (signal: AbortSignal) => inPerson
+    ? (await request<{ inPersonAddress?: string }>('/api/ruhmaya/payment-settings', { signal })).inPersonAddress : undefined,
+  [request, inPerson]));
   const formatLabel = service.format === 'online' ? 'Online' : service.format === 'in_person' ? 'In-Person' : undefined;
   const busy = command.busy || checkingReturn;
   return <div className="booking-picker-layout">
@@ -211,6 +215,8 @@ function PurchasePicker({ service, signInReturn, integration, request }: {
       <p><strong>{service.name}</strong> · {count} {count === 1 ? 'session' : 'sessions'}</p>
       {service.description && <p className="booking-muted">{service.description}</p>}
       {formatLabel && !service.description?.includes(formatLabel) && <p className="booking-selected">{formatLabel}</p>}
+      <SessionAddress address={address.data}/>
+      {!!address.error && <ReadFeedback loading={false} error="Could not load the session address." retry={address.refresh} label="session address"/>}
       {selected.length > 0 && <ol className="booking-selection">
         {selected.map(slot => <li key={slot.start}>
           <TimeRange {...slot}/>

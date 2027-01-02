@@ -4,7 +4,7 @@ import {
   calendarBusy, getSchedule, instructorScheduleSchema, instructorSlotChecker,
   localConflicts, overlaps, scheduleSchema, slotChecker, syncedCalendarConflicts,
 } from './availability.js';
-import { BookingError, bookingNumber, clientRejectionReason, day, isExpired, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, bookingNumber, clientRejectionReason, day, inPersonAddress, isExpired, isOnboardingFormPending, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
   Appointment, AppointmentView, BookingDependencies, InstructorSchedule,
   InstructorScheduleInput, Interval, PaymentAttempt, Purchase, Schedule, Service,
@@ -163,7 +163,7 @@ export class Booking<P> {
     const prior = await existing(this.store);
     if (prior) return this.result(principal, prior._id);
     const service = await this.service(input.serviceId);
-    if (!service.online && this.deps.paymentSettings && !(await this.deps.paymentSettings())?.inPersonAddress?.trim()) {
+    if (!service.online && this.deps.paymentSettings && !await inPersonAddress(service, this.deps.paymentSettings)) {
       throw new BookingError(409, 'in_person_unavailable');
     }
     if (this.deps.policy.eligible && !await this.deps.policy.eligible(buyer, service)) throw new BookingError(403, 'service_ineligible');
@@ -278,7 +278,7 @@ export class Booking<P> {
       purchaseId, bookingNumber: bookingNumber(purchase), service: purchase.service, clientId: purchase.buyer.clientId,
       clientNumber: purchase.buyer.clientId && await this.deps.access.clientNumber?.(purchase.buyer.clientId),
       reference: stored.attempts.at(-1)?.reference ?? paymentReference(purchaseId),
-      format: purchase.service.online ? 'online' : 'in_person',
+      format: purchase.service.online ? 'online' : 'in_person', inPersonAddress: await this.sessionAddress(stored.current, items),
       ...(stored.current.instructorId ? { instructorId: stored.current.instructorId } : {}),
       expiresAt: new Date(stored.current.expiresAt).toISOString(), paidAttemptId: stored.current.paidAttemptId,
       onboardingFormPending: await isOnboardingFormPending(stored.current, this.deps.access),
@@ -387,7 +387,7 @@ export class Booking<P> {
   private async staffRow(principal: P, purchase: Purchase) {
     const { view, current, payment } = await this.purchaseView(principal, purchase);
     return {
-      ...view, attention: current.attention, format: current.service.online ? 'online' : 'in_person',
+      ...view, attention: current.attention,
       reference: payment?.reference ?? paymentReference(current._id),
       receiptUploadedAt: payment?.receipt ? new Date(payment.receipt.uploadedAt).toISOString() : undefined,
       status: staffStatus(current.attention, view.sessions),
@@ -861,7 +861,14 @@ export class Booking<P> {
   }
 
   private async resultView(principal: P, purchase: Purchase) {
-    return (await this.purchaseView(principal, purchase)).view;
+    const { current, view } = await this.purchaseView(principal, purchase);
+    return { ...view, inPersonAddress: await this.sessionAddress(current, view.sessions) };
+  }
+
+  /** Left out once every session is cancelled or expired, because there is nothing to attend. */
+  private async sessionAddress(purchase: Purchase, sessions: readonly Pick<AppointmentView, 'status'>[]) {
+    if (sessions.every(({ status }) => status === 'cancelled' || status === 'expired')) return;
+    return inPersonAddress(purchase.service, this.deps.paymentSettings);
   }
 
   private sessionStatus(purchase: Purchase, session: Appointment) {
@@ -908,6 +915,7 @@ export class Booking<P> {
     const view = {
       purchaseId: purchase._id, bookingNumber: bookingNumber(purchase),
       service: { id: purchase.service.id, name: purchase.service.name, sessionCount: purchase.service.sessionCount },
+      format: purchase.service.online ? 'online' : 'in_person',
       payment: {
         status: payment?.status ?? 'not_started', amountMinor: payment?.amountMinor ?? purchase.service.amountMinor,
         currency: payment?.currency ?? purchase.service.currency, refundedMinor: payment?.refundedMinor ?? 0,

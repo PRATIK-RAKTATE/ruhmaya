@@ -84,7 +84,7 @@ test('in-person booking is refused until an address is set', async t => {
     ...f.dependencies, paymentSettings: f.app.services.businessSettings,
     async catalogue(id) {
       const service = await f.dependencies.catalogue('clarity');
-      if (id === input.serviceId && service) return { ...service, id, online: false };
+      return service && { ...service, id, online: id !== input.serviceId };
     },
   });
   await assert.rejects(booking.create('alice', input), { status: 409, code: 'in_person_unavailable' });
@@ -94,10 +94,23 @@ test('in-person booking is refused until an address is set', async t => {
   assert.equal((await updated.json()).inPersonAddress, address);
   const publicView = await (await f.request(publicSettings)).json();
   assert.equal(publicView.inPersonAvailable, true);
-  assert.equal('inPersonAddress' in publicView, false);
+  assert.equal(publicView.inPersonAddress, address);
   const { purchaseId } = await booking.create('alice', input);
   const detail = await booking.staff('staff', purchaseId);
   assert.equal(detail.format, 'in_person');
+
+  // Every booking view shows the address the owner has now, until no session is left to attend.
+  const moved = 'New Studio\nMumbai, India';
+  assert.equal((await f.request(staffSettings, 'PUT', f.owner, { revision: 3, inPersonAddress: moved })).status, 200);
+  assert.equal((await (await f.request(publicSettings)).json()).inPersonAddress, moved);
+  const result = await booking.result('alice', purchaseId);
+  assert.deepEqual([result.format, result.inPersonAddress], ['in_person', moved]);
+  assert.equal((await booking.ownPurchases('alice')).items[0].inPersonAddress, moved);
+  assert.equal((await booking.staff('staff', purchaseId)).inPersonAddress, moved);
+  const online = await booking.create('alice', { requestKey: 'online', serviceId: 'clarity', starts: [start + 180 * minute] });
+  assert.deepEqual([online.format, online.inPersonAddress], ['online', undefined]);
+  await booking.cancel('alice', result.sessions[0].sessionId, 'cancel-in-person');
+  assert.equal((await booking.result('alice', purchaseId)).inPersonAddress, undefined);
 });
 
 const mongoUri = process.env.RUHMAYA_BOOKING_TEST_MONGO;

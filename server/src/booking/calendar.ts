@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BookingError, day, minute, purchaseTarget, requireAccess } from './contracts.js';
+import { BookingError, day, inPersonAddress, minute, purchaseTarget, requireAccess } from './contracts.js';
 import type {
   Appointment, BookingDependencies, CalendarInput, CalendarResult, CalendarSyncItem,
   CalendarSyncState, ExternalCalendarEvent, Interval,
@@ -326,7 +326,8 @@ export class CalendarSync<P> {
     try {
       if (session.status === 'cancelled') await this.deps.calendar.cancel(input);
       else {
-        result = await this.deps.calendar.sync(input);
+        const location = await inPersonAddress(purchase.service, this.deps.paymentSettings);
+        result = await this.deps.calendar.sync({ ...input, ...(location && { location }) });
         if (result.meet === 'ready' && !safeJoinUrl(result.joinUrl)) throw new Error('Invalid joining URL');
       }
     } catch { failure = true; }
