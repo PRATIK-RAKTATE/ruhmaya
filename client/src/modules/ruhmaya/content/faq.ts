@@ -8,7 +8,7 @@ export const faq = {
     },
     {
       question: 'What topics does RUHMAYA explore?',
-      answer: 'The public website introduces themes such as emotional awareness, mindful living, healthy boundaries, values, purpose and everyday personal growth. Guided methods may be shared in the appropriate setting.',
+      answer: 'RUHMAYA explores self-love, self-worth, emotional awareness, limiting beliefs, childhood patterns, relationships, confidence, stress management and personal growth through neuroscience-informed insights and emotional awareness, EFT tapping and guided visualisation.',
     },
     {
       question: 'Is this therapy or medical advice?',

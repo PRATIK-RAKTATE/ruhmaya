@@ -1,14 +1,17 @@
 import { SessionOfferings } from './SessionOfferings.js';
 import { Link } from './navigation.js';
 import { CardGrid, CtaBand, FaqList, FounderPortrait, Heading, LinkBand, Prose, Section } from './brand.js';
-import { Ring } from './icons.js';
-import { about, faq, home, howWeWork, whyRuhmaya } from './content/index.js';
+import { Flower, Ring } from './icons.js';
+import { about, contact, experience, faq, home, howWeWork, whyRuhmaya } from './content/index.js';
 import founderPhoto from './assets/founder-snnehaa-johri.webp';
 import './home.css';
 
 // All visitor-facing copy lives once in ./content (verbatim client text, checked by client/test/content.test.mjs).
 const { hero, welcome, philosophyBanner } = home;
 const journey = howWeWork.journey;
+const { psychosomatic, healing, letter, caption } = experience;
+const instagram = contact.details.instagram.toLowerCase();
+const [followStart, followEnd] = caption.follow.split('@' + instagram);
 const [greeting = '', founderLine] = about.paragraphs[0].split('\n');
 const [, greetingStart, founder, greetingEnd] = /^(.*I’m )(.+?)(\.)$/.exec(greeting) ?? ['', greeting, '', ''];
 function toSessions() {
@@ -34,6 +37,52 @@ export function HomePage() {
         </div>
       </div>
     </section>
+
+    {/* The client's Instagram post as page text: its slides lead and its caption supports them (plan Appendix A.15). */}
+    <Section tone="tint" className="rm-experience" labelledBy="experience-title">
+      <div className="rm-split">
+        <Heading id="experience-title" title={experience.title}><p className="rm-lead">{experience.lead}</p></Heading>
+        <div className="rm-prose">
+          <p><strong>{caption.question}</strong></p>
+          <p>{caption.signals}</p>
+          <p className="rm-lead">{caption.selfAwareness}</p>
+        </div>
+      </div>
+      <div className="rm-split">
+        <div>
+          <h3 className="rm-display">{psychosomatic.title}</h3>
+          <p className="rm-experience-meaning">{psychosomatic.meaning}</p>
+        </div>
+        <ul className="rm-experience-list" role="list">{psychosomatic.signs.map(text => <li key={text}>{text}</li>)}</ul>
+      </div>
+      <div className="rm-split">
+        <h3 className="rm-display">{healing.title}</h3>
+        <div>
+          <ul className="rm-experience-list" role="list">{healing.steps.map(text => <li key={text}>{text}</li>)}</ul>
+          <p className="rm-lead">{healing.closing}</p>
+        </div>
+      </div>
+      <div className="rm-experience-letter rm-split">
+        <div>
+          <h3 className="rm-display">{letter.title}</h3>
+          <Flower/>
+        </div>
+        <div className="rm-prose">
+          <p className="rm-lead">{letter.greeting}</p>
+          {letter.paragraphs.map(text => <p key={text}>{text}</p>)}
+          <p className="rm-lead">{letter.closing}</p>
+        </div>
+      </div>
+      <div className="rm-experience-close">
+        <Prose paragraphs={caption.space}/>
+        <div>
+          <p className="rm-lead">{caption.care}</p>
+          <p><strong>{caption.invitation}</strong></p>
+          <a className="rm-btn rm-btn--solid" href="#sessions" onClick={toSessions}>{hero.buttons.startJourney}</a>
+          <p>{followStart}<a href={'https://instagram.com/' + instagram} target="_blank" rel="noopener">@{instagram}</a>{followEnd}</p>
+        </div>
+      </div>
+    </Section>
 
     <Section labelledBy="welcome-title">
       <div className="rm-split">

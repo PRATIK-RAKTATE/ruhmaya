@@ -152,18 +152,19 @@ The order follows the client's flow from 10/12: "first platform, where we mentio
    - Exactly two buttons, with labels from the client:
      - **How we work** (navy filled, the old "Discover your inner tools" position) → `/how-we-work`.
      - **Start your Healing Journey with Ruhmaya** (gold outline, the old "The RUHMAYA philosophy" position) → scrolls to Session Offerings (`#sessions`). The client said these are "Tabs to direct them to the above 3 options".
-2. **Welcome**: Appendix A.2 (supplied 13/12), verbatim. "Welcome to Ruhmaya – Come Back to Yourself." is the heading and the three paragraphs follow unchanged.
-3. **Philosophy banner**
+2. **Instagram post** (added 01/01/27): Appendix A.15, the client's four slides and caption as page text, not an embed. "@ruhmaya.life" links to her Instagram; the button reuses "Start your Healing Journey with Ruhmaya" → `#sessions`.
+3. **Welcome**: Appendix A.2 (supplied 13/12), verbatim. "Welcome to Ruhmaya – Come Back to Yourself." is the heading and the three paragraphs follow unchanged.
+4. **Philosophy banner**
    - Image: **one realistic photo of an Indian woman** showing freedom and inner happiness. **Not an AI image** (client: "Need a more realistic image here of an Indian women. Not an AI image."). `CONTENT: to be supplied` (photo).
    - **Remove** the banner text "Your journey. Your becoming." and the line "COME BACK TO YOURSELF" (both crossed out by the client).
    - "1 and only 1" button: **The Ruhmaya Philosophy** → `/our-story#philosophy` (replaces "Explore Ruhmaya").
-4. **Still-life image** (books "Self awareness / Healthy living / Inner peace / A fulfilling you", lily, cup, journal "A calmer Happier Stronger Me"): **unchanged** ("The below pic needs to be same").
-5. **About Me teaser**: the founder portrait, plus the first paragraph of Appendix A.3 verbatim ("Hi, I’m Snnehaa Johri. My journey has been a beautiful mix of love, learning, challenges, and deep transformation."). Link "About Me" → `/about`.
-6. **Session Offerings** (`id="sessions"`): exactly as specified in §4. **This is the middle of the page.**
-7. **Why Ruhmaya teaser**: Appendix A.5 first block ("Why RUHMAYA / Meet yourself beyond the noise." + its two paragraphs) verbatim, + "Discover our story →" → `/our-story` (client's preview link text).
-8. **How we work teaser**: Appendix A.7 "The journey" (Notice → Name → Pause → Choose → Reflect), verbatim, + "How we work" → `/how-we-work`.
-9. **FAQ teaser**: the first 3 approved FAQ items (§3.6) as an accordion + "FAQs" → `/faq`.
-10. **Closing CTA band**: heading "Start your Healing Journey with Ruhmaya" → `#sessions`.
+5. **Still-life image** (books "Self awareness / Healthy living / Inner peace / A fulfilling you", lily, cup, journal "A calmer Happier Stronger Me"): **unchanged** ("The below pic needs to be same").
+6. **About Me teaser**: the founder portrait, plus the first paragraph of Appendix A.3 verbatim ("Hi, I’m Snnehaa Johri. My journey has been a beautiful mix of love, learning, challenges, and deep transformation."). Link "About Me" → `/about`.
+7. **Session Offerings** (`id="sessions"`): exactly as specified in §4. **This is the middle of the page.**
+8. **Why Ruhmaya teaser**: Appendix A.5 first block ("Why RUHMAYA / Meet yourself beyond the noise." + its two paragraphs) verbatim, + "Discover our story →" → `/our-story` (client's preview link text).
+9. **How we work teaser**: Appendix A.7 "The journey" (Notice → Name → Pause → Choose → Reflect), verbatim, + "How we work" → `/how-we-work`.
+10. **FAQ teaser**: the first 3 approved FAQ items (§3.6) as an accordion + "FAQs" → `/faq`.
+11. **Closing CTA band**: heading "Start your Healing Journey with Ruhmaya" → `#sessions`.
 
 **Changes to existing code:** split the long sections currently in `HomePage.tsx` (Philosophy, Founder, Our Story, How we work, concepts) out into their own pages. Home keeps only the sections above.
 
@@ -933,7 +934,7 @@ Every person’s experience is different. RUHMAYA's frameworks are personal-deve
 
 ### A.8 FAQs
 
-Source: client's preview HTML. Items 1, 2 and 4 are used verbatim. Items 3 and 5 are prototype text and need replacement (§3.6).
+Source: client's preview HTML. Items 1, 2 and 4 are used verbatim. Items 3 and 5 are prototype text and need replacement (§3.6). The answer to item 2 was later replaced with the client's new wording, with "RUHMAYA" in capitals.
 
 ```text
 Frequently asked questions.
@@ -943,7 +944,7 @@ What is RUHMAYA?
 RUHMAYA is a self-discovery and personal-development brand focused on self-awareness, reflection, emotional clarity and intentional choices.
 
 What topics does RUHMAYA explore?
-The public website introduces themes such as emotional awareness, mindful living, healthy boundaries, values, purpose and everyday personal growth. Guided methods may be shared in the appropriate setting.
+RUHMAYA explores self-love, self-worth, emotional awareness, limiting beliefs, childhood patterns, relationships, confidence, stress management and personal growth through neuroscience-informed insights and emotional awareness, EFT tapping and guided visualisation.
 
 Is this therapy or medical advice?
 No. The concepts are presented as personal-development tools, not diagnosis or treatment. They do not replace qualified mental-health care.
@@ -1168,6 +1169,81 @@ Disclaimer: This service offers personal development and well-being support. It 
 - Session offerings: §4.2 is the verbatim copy of the approved offerings image.
 - Client Onboarding Form: the 20-question text you pasted (it adds Q10 "What do you feel is stopping you…", per the client's 06/12 revision) is the source; `server/src/ruhmaya/intake-form.ts` already matches it. The client: "We need same questions and same options. No change in language." Only the form title changes to "Client Onboarding Form" (§5.1).
 
+### A.15 Home page: the client's Instagram post
+
+Source: the client's four-slide post https://www.instagram.com/p/DhW0nC8iG4M/ and its caption. On 01/01/27 she asked to add it "On the 1st page itself - the home page". Two presentation changes only: the ✨ emoji after "begins" and after "living well." are left out, and "Ruhmaya ?" on slide 1 has no space before the question mark. The RUHMAYA logo text at the foot of slides 1–3 and the post's photo are not repeated. On the page the caption sits between the slides, and the button uses the existing hero label.
+
+Slide 1:
+
+```text
+What can you experience at Ruhmaya?
+
+Your body speaks what your mind sometimes cannot
+
+This is where PSYCHOSOMATIC awareness comes in.
+
+Psycho = Mind
+Somatic = Body
+```
+
+Slide 2:
+
+```text
+● Anxiety can show up as stomach discomfort or a racing heart.
+● Chronic stress can contribute to muscle tension.
+● Suppressed emotions may be associated with physical tension or discomfort.
+● Emotional distress can affect sleep and energy.
+```
+
+Slide 3:
+
+```text
+So, where does healing begin?
+By learning to
+
+● Recognise your emotions.
+● Understand your patterns.
+● Become aware of your body's signals.
+● Build healthier ways to respond to stress.
+
+Your body feels what your mind sometimes struggles to express.
+```
+
+Slide 4:
+
+```text
+RUHMAYA
+A Space for Psychosomatic Healing & Transformation
+
+Dear Woman,
+
+It's time to make yourself a priority.
+
+Understand your emotions, reconnect with your body, rediscover your strength and give yourself the love and care you so freely give to everyone else.
+
+Come, begin your journey back to YOU.
+```
+
+Caption:
+
+```text
+Have you ever felt exhausted, tense, or overwhelmed without fully understanding why?
+
+Sometimes, our body responds to stress in ways we may not immediately recognise. And in the rush of everyday life, we often overlook the signals our mind and body are giving us.
+
+This is where self-awareness begins
+
+At Ruhmaya, we’re creating a space for women to understand their emotions, recognise thought and behaviour patterns, become more aware of their body’s signals, and develop healthier ways to navigate life’s challenges.
+
+Through neuroscience-informed insights, emotional awareness, and practical self-development techniques, we invite you to slow down, look within, and reconnect with yourself.
+
+Because taking care of yourself isn’t selfish. It’s a part of living well.
+
+Ready to begin your journey back to yourself?
+
+Follow @ruhmaya.life for insights on psychosomatic awareness, the mind-body connection, emotional wellbeing, self-discovery, and women’s personal growth.
+```
+
 ---
 
 ## Appendix B. Where each instruction came from
@@ -1186,3 +1262,4 @@ Disclaimer: This service offers personal development and well-being support. It 
 | 13/12/26 | Your decisions | Booking order slot → pay → form (D12); the three images are final and 45 minutes wins (D13); "RUHMAYA.LIFE" (D14); ruhmaya.life@gmail.com is the business email for now (D11) |
 | 13/12/26 | Your decisions | WhatsApp only on 9185140062 (D11); reminders 24 h and 1 h before (D15); no concepts content and no "Personal Growth" link (D16); keep the top bar (D17) |
 | 13/12/26 | Your decisions | Session hours Mon–Fri 12 pm to 5 pm, 5 sessions a day (§6.9); progress update form removed (D3); refund/cancellation policy pending (D10) |
+| 01/01/27 | Client message | Her Instagram post "What can you experience at Ruhmaya?" goes on the home page (A.15) |

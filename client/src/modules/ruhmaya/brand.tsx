@@ -1,4 +1,3 @@
-import { sessionFlow } from '../../../../server/src/booking/session-flow.js';
 import type { ReactNode } from 'react';
 import { Link, useNavigation } from './navigation.js';
 import { EnquiryForm } from './public-pages.js';
@@ -198,8 +197,6 @@ export function WhyRuhmayaPage() {
   </div>;
 }
 
-const [flowTitle, ...flowBlocks] = sessionFlow.split('\n\n');
-
 export function HowWeWorkPage() {
   const { journey, audience, note } = howWeWork;
   return <div className="rm-brand-page">
@@ -209,16 +206,6 @@ export function HowWeWorkPage() {
     <Section labelledBy="journey-title">
       <Heading id="journey-title" eyebrow={journey.eyebrow} title={journey.title}/>
       <CardGrid items={journey.steps} numbered/>
-      <details className="rm-flow">
-        <summary>{flowTitle}</summary>
-        {flowBlocks.map(block => {
-          const [heading, ...lines] = block.split('\n');
-          return <div key={heading}>
-            <h3>{heading}</h3>
-            {lines.map(line => <p key={line}>{line}</p>)}
-          </div>;
-        })}
-      </details>
     </Section>
     <Section tone="tint" labelledBy="audience-title">
       <div className="rm-split">

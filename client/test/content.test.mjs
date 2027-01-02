@@ -6,7 +6,7 @@ import * as content from '../src/modules/ruhmaya/content/index.ts';
 import { paths } from '../src/modules/ruhmaya/routes.ts';
 
 const {
-  about, contact, faq, footer, home, howWeWork, offerings, ourStory, philosophy,
+  about, contact, experience, faq, footer, home, howWeWork, offerings, ourStory, philosophy,
   progressDetails, reflectionRoom, selfDiscoveryDetails, whyRuhmaya,
 } = content;
 
@@ -95,6 +95,7 @@ test('each content file matches its appendix section exactly', () => {
     ['contact.ts (A.11)', contact, [...blocks('A.11'), ...inlineCopy(section('A.11'))]],
     ['offerings.ts (A.12)', selfDiscoveryDetails, [visibleDetails('A.12').replace(/^● /gm, '')]],
     ['offerings.ts (A.13)', progressDetails, [visibleDetails('A.13').replace(/^● /gm, '')]],
+    ['experience.ts (A.15)', experience, blocks('A.15').map(block => block.replace(/^● /gm, ''))],
   ];
 
   for (const [file, copy, expected] of pages) {
@@ -160,6 +161,7 @@ test('curly apostrophes and en dashes are preserved', () => {
     [welcome, blocks('A.2')[0]],
     [aboutStory, blocks('A.3')[0]],
     [lines(...strings(howWeWork)), blocks('A.7')[0]],
+    [lines(...strings(experience)), lines(...blocks('A.15'))],
     [lines(...strings(offerings)), lines(offeringTagline, ...clarityCopy, ...selfDiscoveryCopy, ...progressCopy)],
   ];
   for (const [actual, source] of pairs) {

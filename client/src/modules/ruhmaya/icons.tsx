@@ -19,6 +19,14 @@ export function Ring() {
   </svg>;
 }
 
+/** The eight-petal flower from the client's Instagram post. */
+export function Flower() {
+  return <svg className="rm-flower" viewBox="-50 -50 100 100" width="96" height="96" aria-hidden="true" fill="currentColor">
+    {[0, 45, 90, 135, 180, 225, 270, 315].map(angle =>
+      <path key={angle} d="M0-3C-5-14-8-25-7-36-6-45-3-49 0-49S6-45 7-36C8-25 5-14 0-3Z" transform={`rotate(${angle})`}/>)}
+  </svg>;
+}
+
 export function Chevron() {
   return <svg className="rm-chevron" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="m9 5 7 7-7 7"/></svg>;

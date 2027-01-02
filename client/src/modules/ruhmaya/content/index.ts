@@ -1,5 +1,6 @@
 export { about } from './about.ts';
 export { contact } from './contact.ts';
+export { experience } from './experience.ts';
 export { faq } from './faq.ts';
 export { footer } from './footer.ts';
 export { home } from './home.ts';

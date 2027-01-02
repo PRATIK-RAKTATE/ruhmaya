@@ -18,9 +18,25 @@
 }
 @keyframes rm-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 
+/* The client's Instagram post: heading on the left and text on the right in each row, then her letter on a white card. */
+.rm-experience > .rm-wrap { display: grid; gap: clamp(3rem, 6vw, 5rem); }
+.rm-experience .rm-heading .rm-lead { margin-top: 1.25rem; }
+.ruhmaya .rm-experience h3.rm-display { font-size: clamp(1.625rem, 2.6vw, 2.125rem); line-height: 1.25; white-space: pre-line; }
+.rm-experience-meaning { margin-top: 1.25rem; font-weight: 600; color: var(--rm-navy); white-space: pre-line; }
+.rm-experience-list { list-style: none; border-top: 2px solid var(--rm-gold-deep); }
+.rm-experience-list li { padding-block: .9rem; border-bottom: 1px solid var(--rm-line); font-size: 1.125rem; line-height: 1.5; color: var(--rm-navy); }
+.rm-experience-list + .rm-lead { margin-top: 1.75rem; }
+.rm-experience-letter { padding: clamp(1.5rem, 5vw, 4rem); border-radius: 1rem; background: #fff; }
+.rm-flower { display: block; margin-top: 2rem; color: var(--rm-navy); }
+.rm-experience-close { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem clamp(2rem, 6vw, 5.5rem); align-items: start; }
+.rm-experience-close .rm-lead + p { margin-top: 1.25rem; }
+.ruhmaya .rm-experience-close .rm-btn { margin-block: 1.25rem 1.75rem; }
+.ruhmaya .rm-experience-close p a { color: var(--rm-navy); text-decoration: underline var(--rm-gold-deep) 2px; text-underline-offset: .2em; }
+.ruhmaya .rm-experience-close p a:hover { color: var(--rm-gold-text); }
+
 /* Session offerings: plan §4.3, measured from the client's final image. */
 /* White sections that follow white sections share one gap instead of stacking two. */
-.rm-hero + .rm-section, .rm-section--light + .rm-sessions { padding-top: clamp(1rem, 3vw, 2.5rem); }
+.rm-section--light + .rm-sessions { padding-top: clamp(1rem, 3vw, 2.5rem); }
 .rm-sessions-logo { display: block; width: 200px; height: auto; margin-inline: auto; }
 .rm-sessions .rm-rule { margin-inline: auto; }
 .rm-offers { display: grid; gap: 20px; max-width: 680px; margin: 2.75rem auto 0; }
@@ -48,6 +64,9 @@
 @media (max-width: 56rem) {
   .rm-hero .rm-wrap { grid-template-columns: 1fr; }
   .rm-hero-photo { width: min(100%, 24rem); }
+}
+@media (max-width: 48rem) {
+  .rm-experience-close { grid-template-columns: 1fr; }
 }
 @media (max-width: 30rem) {
   .rm-hero-actions .rm-btn { width: 100%; }
