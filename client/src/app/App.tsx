@@ -242,9 +242,13 @@ function Shell({ route, params }: { route?: AppRoute; params: Record<string, str
   const routeKey = navigation.pathname + navigation.search.toString();
   useEffect(() => {
     document.title = route ? route.title + ' · RUHMAYA' : 'Page not found · RUHMAYA';
-    if (first.current) { first.current = false; return; }
-    window.scrollTo(0, 0);
-    main.current?.focus({ preventScroll: true });
+    if (first.current) first.current = false;
+    else {
+      window.scrollTo(0, 0);
+      main.current?.focus({ preventScroll: true });
+    }
+    // The browser looked for the #section before React rendered it, so repeat its own jump now.
+    if (window.location.hash) window.location.replace(window.location.hash);
   }, [route, routeKey]);
   const Component = route?.Component;
   const content = Component ? <Component key={routeKey} params={params} search={navigation.search}/>
@@ -297,7 +301,7 @@ export function App() {
           return;
         }
         if (destination.pathname + destination.search === location) return;
-        window.history[replace ? 'replaceState' : 'pushState'](null, '', destination.pathname + destination.search);
+        window.history[replace ? 'replaceState' : 'pushState'](null, '', destination.pathname + destination.search + destination.hash);
         setLocation(readLocation());
       }
     };
